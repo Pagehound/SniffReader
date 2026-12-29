@@ -335,7 +335,26 @@ abstract class Screens(private val folder: String, private val textSize: Float) 
 
     @Test fun homeNextInSeries() = home("home-hero-next", library(SyncLine.Offline, books.filter { it.status != ReadStatus.READING }))
     @Test fun homeNoHero() = home("home-no-hero", library(SyncLine.SomeFailed(1), books.filter { it.seriesId == null }), HomeTab.BOOKS)
-    @Test fun homeSignInAgain() = home("home-sign-in-again", library(SyncLine.SignInAgain))
+    @Test fun homeSignInAgain() {
+        var reconnects = 0
+        shot("home-sign-in-again") {
+            HomeScreen(library(SyncLine.SignInAgain), Settings(), HomeTab.HOME, Shelf.ALL, Where.ANYWHERE,
+                HomeActions(onSignInAgain = { reconnects++ }), now)
+        }
+        rule.onNodeWithContentDescription("Settings").assertWidthIsAtLeast(56.dp).assertHeightIsAtLeast(56.dp)
+        rule.onNodeWithText("Sign in again").assertHeightIsAtLeast(56.dp).performClick()
+        rule.onNodeWithContentDescription("Activity").performClick()
+        rule.waitForIdle()
+        rule.captureScreen("src/test/screenshots/${folder}activity-sign-in-again.png")
+        rule.onNodeWithText("Sign in again").assertHeightIsAtLeast(56.dp).performClick()
+        org.junit.Assert.assertEquals(2, reconnects)
+    }
+
+    @Test fun homeSignInAgainEmpty() = home("home-sign-in-again-empty", library(SyncLine.SignInAgain, emptyList()))
+
+    @Test fun homeSignInAgainLargest() = largest("home-sign-in-again-largest", "Sign in again") {
+        HomeScreen(library(SyncLine.SignInAgain), Settings(), HomeTab.HOME, Shelf.ALL, Where.ANYWHERE, HomeActions(), now)
+    }
     @Test fun homeNoSpace() = home("home-no-space", library(SyncLine.NoSpace))
     @Test fun homeGetting() = home("home-empty-checking", library(SyncLine.Checking, emptyList()))
     @Test fun homeEmptyOffline() = home("home-empty-offline", library(SyncLine.Offline, emptyList()))
@@ -675,6 +694,30 @@ abstract class Screens(private val folder: String, private val textSize: Float) 
     @Test fun audioFolderMissing() = shot("audio-folder-missing") {
         val book = heard("Slack Water")
         AudiobookScreen(book, book.audio!!.copy(itemId = "folder:id", here = false), false, AudioActions(), {}, folder = localAudio.copy(issue = FolderIssue.PERMISSION))
+    }
+
+    @Test fun expiredAccount() = shot("settings-expired") {
+        CompositionLocalProvider(LocalShelfUi provides ShelfUi(onSignInAgain = {})) {
+            SettingsScreen(info, Settings(), {}, {}, {}, {}, onSync = {})
+        }
+    }
+
+    @Test fun expiredAccountLargest() {
+        var reconnects = 0
+        var syncs = 0
+        var signOuts = 0
+        largest("settings-expired-largest", "Sign out") {
+            CompositionLocalProvider(LocalShelfUi provides ShelfUi(onSignInAgain = { reconnects++ })) {
+                SettingsScreen(info, Settings(), {}, {}, { signOuts++ }, {}, onSync = { syncs++ })
+            }
+        }
+        for (action in listOf("Sign in again", "Sync now", "Sign out")) {
+            rule.onNodeWithText(action).assertIsDisplayed().assertWidthIsAtLeast(56.dp).assertHeightIsAtLeast(56.dp).performClick()
+        }
+        rule.onNodeWithText("Sign out of Pagehound?").assertIsDisplayed()
+        org.junit.Assert.assertEquals(1, reconnects)
+        org.junit.Assert.assertEquals(1, syncs)
+        org.junit.Assert.assertEquals(0, signOuts)
     }
 
     @Test fun audioSettings() {

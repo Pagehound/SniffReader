@@ -105,11 +105,20 @@ internal fun PageSheet(
 }
 
 @Composable
-internal fun TaskRow(task: ShelfTask, showChevron: Boolean = task.open != null) {
+internal fun TaskIcon(glyph: Glyph?) {
+    if (glyph != null) {
+        GlyphMark(glyph, 26.dp)
+        Spacer(Modifier.width(10.dp))
+    }
+}
+
+@Composable
+internal fun TaskRow(task: ShelfTask, showChevron: Boolean = task.open != null, glyph: Glyph? = null) {
     val action = task.open
     Row(Modifier.fillMaxWidth().heightIn(min = Dim.touch)
         .then(if (action != null) Modifier.clickable(role = Role.Button, onClick = action) else Modifier)
         .padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        TaskIcon(glyph)
         Column(Modifier.weight(1f)) {
             Label(task.title, Type.strong)
             if (task.detail != null) Label(task.detail, Type.quiet)

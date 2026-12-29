@@ -151,6 +151,7 @@ fun HomeScreen(
     }
     val line = library.line
     val sync = syncText(line, now, library.audioOnly)
+    val reconnect = if (line == SyncLine.SignInAgain) Glyph.RECONNECT else null
     val recover = when (line) {
         SyncLine.SignInAgain -> actions.onSignInAgain
         SyncLine.ChooseFolder -> actions.onChooseFolder
@@ -183,6 +184,7 @@ fun HomeScreen(
                     if (task != null) Row(Modifier.fillMaxWidth().padding(horizontal = Dim.margin)
                         .heightIn(min = Dim.touch).clickable(role = Role.Button, onClick = task.open ?: { panel = Panel.ACTIVITY }),
                         verticalAlignment = Alignment.CenterVertically) {
+                        TaskIcon(reconnect)
                         Label(listOfNotNull(task.title, task.detail).joinToString(" · "), Type.strong, Modifier.weight(1f), lines = 2)
                         GlyphMark(Glyph.FORWARD, 26.dp)
                     }
@@ -232,7 +234,10 @@ fun HomeScreen(
         when (panel) {
             Panel.CLOSED, Panel.NEW -> Unit
             Panel.ACTIVITY -> PageSheet("Activity", closed) {
-                TaskRow(ShelfTask(sync, ui.lastSync, if (line == SyncLine.SignInAgain || line == SyncLine.ChooseFolder) recover else null))
+                TaskRow(
+                    ShelfTask(sync, ui.lastSync, if (line == SyncLine.SignInAgain || line == SyncLine.ChooseFolder) recover else null),
+                    glyph = reconnect,
+                )
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (!folder || ui.lastSync != null) SrButton("Sync now", actions.onSync, primary = true)
                     if (ui.onCheckFolder != null || folder) SrButton("Check folder", ui.onCheckFolder ?: actions.onSync)
@@ -589,7 +594,7 @@ private fun Empty(line: SyncLine, folder: Boolean, unreadable: Int, audioOnly: B
     Label(title, Type.book)
     Label(help, Type.quiet, Modifier.padding(top = 8.dp, bottom = 24.dp))
     when (line) {
-        SyncLine.SignInAgain -> SrButton("Sign in again", actions.onSignInAgain, primary = true)
+        SyncLine.SignInAgain -> SrButton("Sign in again", actions.onSignInAgain, primary = true, glyph = Glyph.RECONNECT)
         SyncLine.ChooseFolder -> SrButton("Choose folder", actions.onChooseFolder, primary = true)
         SyncLine.Checking, is SyncLine.Adding -> {}
         else -> SrButton("Check again", actions.onSync, primary = true)

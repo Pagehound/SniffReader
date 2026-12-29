@@ -117,10 +117,15 @@ fun SettingsScreen(
                         if (hosted) {
                             SettingHeading("Pagehound")
                             Preference(info.username, info.server.removePrefix("https://")) {
-                                FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    if (shelf.onSignInAgain != null) SrButton("Sign in again", shelf.onSignInAgain)
+                                val reconnect = shelf.onSignInAgain
+                                FlowRow(
+                                    modifier = if (reconnect != null) Modifier.fillMaxWidth() else Modifier,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    if (reconnect != null) SrButton("Sign in again", reconnect, glyph = Glyph.RECONNECT)
                                     if (onSync != null) SrButton("Sync now", onSync, primary = true)
-                                    SrButton("Sign out", { signOut = true })
+                                    SrButton("Sign out", { signOut = true }, glyph = Glyph.SIGN_OUT)
                                 }
                             }
                             Label(listOfNotNull(shelf.lastSync?.let { "Last synced $it" } ?: info.lastSync,

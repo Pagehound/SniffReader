@@ -246,14 +246,9 @@ enum class Glyph(val draw: DrawScope.(Stroke) -> Unit = {}, val vector: Int? = n
     CHECK({ s -> line(s, .22f to .54f, .42f to .74f, .8f to .28f) }),
     FILTER({ s -> filterLines(s) }),
     FILTER_ON({ s -> filterLines(s); drawCircle(Ink.Black, size.width * .11f, Offset(size.width * .84f, size.height * .77f)) }),
-    SETTINGS({ s ->
-        // Sliders, not a gear: fewer small teeth to smear.
-        for ((y, x) in listOf(.24f to .68f, .5f to .32f, .76f to .6f)) {
-            line(s, .12f to y, .88f to y)
-            drawCircle(Ink.White, size.minDimension * .13f, Offset(size.width * x, size.height * y))
-            drawCircle(Ink.Black, size.minDimension * .1f, Offset(size.width * x, size.height * y), style = s)
-        }
-    }),
+    SETTINGS(vector = R.drawable.account_settings),
+    SIGN_OUT(vector = R.drawable.sign_out),
+    RECONNECT(vector = R.drawable.reconnect),
 }
 
 private fun DrawScope.filterLines(s: Stroke) {
