@@ -1,0 +1,252 @@
+package codes.noli.sniffreader.ui
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.onFocusEvent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import codes.noli.sniffreader.domain.LibraryBook
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.launch
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.sin
+
+/** A fixed shape, independent of the recording. Only the playhead and stroke weight move. */
+@Composable
+internal fun Waveform(progress: Double, modifier: Modifier = Modifier) {
+    val fraction = progress.coerceIn(0.0, 1.0).toFloat()
+    Canvas(modifier.fillMaxWidth().semantics {
+        progressBarRangeInfo = ProgressBarRangeInfo(fraction, 0f..1f)
+    }) {
+        val mark = size.width * fraction
+        val count = (size.width / 6.dp.toPx()).toInt().coerceAtLeast(2)
+        val y = size.height * .5f
+        for (i in 0 until count) {
+            val x = (i + .5f) * size.width / count
+            val envelope = (.5 + .5 * cos(i * .31))
+            val amp = .18 + (.52 + .26 * sin(i * .14 + 1)) * envelope * (.76 + .24 * abs(cos(i * .92)))
+            val dy = y * amp.toFloat()
+            if (abs(mark - x) >= 5.dp.toPx()) drawLine(
+                if (x < mark) Ink.Black else Ink.Gray, Offset(x, y - dy), Offset(x, y + dy),
+                if (x < mark) 3.6.dp.toPx() else 1.4.dp.toPx(), StrokeCap.Round
+            )
+        }
+        drawLine(Ink.Black, Offset(mark, 0f), Offset(mark, size.height), 4.dp.toPx())
+    }
+}
+
+@Composable
+internal fun Rule() = Box(Modifier.fillMaxWidth().height(Dim.stroke).background(Ink.Black))
+
+/** Modal ink surfaces leave the underlying page visible, but suspend its paging and focus. */
+@Composable
+internal fun BehindSheet(open: Boolean, content: @Composable () -> Unit) {
+    val keys = LocalPageKeys.current
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(open) { if (!open) focus.restoreFocusedChild() }
+    CompositionLocalProvider(LocalPageKeys provides if (open) emptyFlow() else keys) {
+        Box(Modifier.focusRequester(focus).onFocusEvent {
+            if (it.hasFocus && !open) focus.saveFocusedChild()
+        }.focusGroup().then(if (open) Modifier.clearAndSetSemantics {}.focusProperties { canFocus = false } else Modifier)) {
+            content()
+        }
+    }
+}
+
+/** Inline, so no window animation, gray scrim or extra display refresh. The rows paginate as a unit. */
+@Composable
+internal fun PageSheet(
+    title: String,
+    dismiss: () -> Unit,
+    done: Boolean = false,
+    body: @Composable () -> Unit
+) {
+    BackHandler(onBack = dismiss)
+    val close by rememberUpdatedState(dismiss)
+    val initial = remember { FocusRequester() }
+    LaunchedEffect(title) { initial.requestFocus() }
+    Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { close() } }, contentAlignment = Alignment.BottomCenter) {
+        Column(Modifier.fillMaxWidth().sheet().semantics { paneTitle = title; isTraversalGroup = true }
+            .pointerInput(Unit) { detectTapGestures {} }) {
+            Edge()
+            Row(Modifier.fillMaxWidth().padding(horizontal = Dim.margin, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Label(title, Type.book, Modifier.weight(1f).semantics { heading() })
+                if (done) SrButton("Done", dismiss, Modifier.focusRequester(initial), primary = true)
+                else GlyphButton(Glyph.CLOSE, "Close", dismiss, Modifier.focusRequester(initial))
+            }
+            key(title) { PagedColumn(Modifier.padding(horizontal = Dim.margin).padding(bottom = 20.dp), wrap = true, content = body) }
+        }
+    }
+}
+
+@Composable
+internal fun TaskRow(task: ShelfTask, showChevron: Boolean = task.open != null) {
+    val action = task.open
+    Row(Modifier.fillMaxWidth().heightIn(min = Dim.touch)
+        .then(if (action != null) Modifier.clickable(role = Role.Button, onClick = action) else Modifier)
+        .padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Label(task.title, Type.strong)
+            if (task.detail != null) Label(task.detail, Type.quiet)
+        }
+        if (showChevron) GlyphMark(Glyph.FORWARD, 26.dp)
+    }
+}
+
+@Composable
+internal fun <T> PickRow(value: T, selected: T, label: String, onPick: (T) -> Unit) {
+    Row(Modifier.fillMaxWidth().heightIn(min = Dim.touch)
+        .selectable(selected == value, role = Role.RadioButton) { onPick(value) }, verticalAlignment = Alignment.CenterVertically) {
+        Label(label, if (selected == value) Type.strong else Type.body, Modifier.weight(1f))
+        if (selected == value) GlyphMark(Glyph.CHECK, 28.dp)
+    }
+}
+
+@Composable
+internal fun EditionsArt(book: LibraryBook, width: Dp, modifier: Modifier = Modifier) {
+    val pair = book.audio != null && book.hasText
+    Box(modifier.size(width), Alignment.Center) {
+        if (pair) {
+            val side = width * .62f
+            Cover(book.audio.coverPath, book.title, side/1.5f,
+                Modifier.align(Alignment.BottomEnd).padding(bottom = width*.07f, end = width*.035f).rotate(5f),
+                square = true, side = side)
+            Cover(book.coverPath, book.title, width*.6f,
+                Modifier.align(Alignment.CenterStart).padding(start = width*.04f).rotate(-5f).background(Ink.White))
+        } else if (book.hasText) Cover(book.coverPath, book.title, width/1.5f)
+        else Cover(book.audio?.coverPath ?: book.coverPath, book.title, width/1.5f, square = true, side = width)
+    }
+}
+
+@Composable
+private fun Star(filled: Boolean, size: Dp) = Canvas(Modifier.size(size)) {
+    val path = Path()
+    val radius = this.size.width * .45f
+    repeat(10) { i ->
+        val r = if (i % 2 == 0) radius else radius*.5f
+        val a = (i - 2.5) * PI/5
+        val x = center.x + r * cos(a).toFloat()
+        val y = center.y + r * sin(a).toFloat()
+        if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+    }
+    path.close()
+    if (filled) drawPath(path, Ink.Black)
+    drawPath(path, Ink.Black, style = Stroke(2.dp.toPx(), join = StrokeJoin.Round))
+}
+
+@Composable
+internal fun RatingLink(bookId: Long, audio: Boolean = false, onOpen: () -> Unit) {
+    val shelf = LocalShelfUi.current
+    if (shelf.onRate == null) return
+    val edition = shelf.edition(bookId)
+    val stars = if (audio) edition.audioRating else edition.rating
+    val format = if (audio) "audiobook" else "ebook"
+    val name = if (edition.mixed) "Your $format rating" else "Your rating"
+    val label = stars?.let { "$name · $it of 5" } ?: "Rate this " + (if (edition.mixed) format else "book")
+    FlowRow(Modifier.fillMaxWidth().heightIn(min = Dim.touch).clickable(role = Role.Button, onClick = onOpen)
+        .padding(vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.Center) {
+        Row(Modifier.align(Alignment.CenterVertically), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            for (i in 1..5) Star(i <= (stars ?: 0), 22.dp)
+        }
+        Label(label, Type.strong, Modifier.align(Alignment.CenterVertically))
+    }
+}
+
+@Composable
+internal fun RatingSheet(bookId: Long, title: String, audio: Boolean = false, dismiss: () -> Unit) {
+    val shelf = LocalShelfUi.current
+    val edition = shelf.edition(bookId)
+    val rate = shelf.onRate
+    val stars = if (audio) edition.audioRating else edition.rating
+    val heading = if (!edition.mixed) "Your rating" else if (audio) "Your audiobook rating" else "Your ebook rating"
+    PageSheet(heading, dismiss, done = true) {
+        Label(title, Type.body, Modifier.withTheNext(), lines = 2)
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            if (maxWidth >= Dim.touch * 5) {
+                Row(Modifier.fillMaxWidth().selectableGroup().padding(vertical = 12.dp)) {
+                    for (i in 1..5) Column(Modifier.weight(1f)
+                        .selectable(stars == i, enabled = rate != null, role = Role.RadioButton) { rate?.invoke(bookId, audio, i) }
+                        .semantics { contentDescription = if (i == 1) "1 star" else "$i stars" }.padding(vertical = 8.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally) {
+                        Star(i <= (stars ?: 0), 40.dp)
+                        Label(i.toString(), Type.strong)
+                    }
+                }
+            } else Column {
+                for (i in 1..5) PickRow(i, stars, "$i of 5") { rate?.invoke(bookId, audio, it) }
+            }
+        }
+        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Label(stars?.let { "$it of 5" } ?: "Unrated", Type.strong, Modifier.align(Alignment.CenterVertically))
+            if (stars != null && rate != null) SrButton("Clear rating", { rate(bookId, audio, null) })
+        }
+    }
+}
+
+@Composable
+internal fun BookmarkSheet(bookId: Long, capture: MarkCapture?, dismiss: () -> Unit) {
+    val shelf = LocalShelfUi.current
+    val marks = shelf.bookmarks(bookId)
+    val scope = rememberCoroutineScope()
+    var saving by remember { mutableStateOf(false) }
+    var result by remember { mutableStateOf<Boolean?>(null) }
+    var removing by remember { mutableStateOf<String?>(null) }
+    PageSheet("Bookmarks", dismiss) {
+        if (capture != null) Column(Modifier.padding(bottom = 14.dp)) {
+            Label(capture.label, Type.body, Modifier.padding(bottom = 8.dp))
+            if (result == true) Label(if (capture.hosted) "Sync pending" else "Saved on this device", Type.strong,
+                Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+            else {
+                SrButton(if (saving) "Saving" else "Add bookmark here", {
+                    if (!saving) {
+                        saving = true
+                        scope.launch { try { result = capture.save() } finally { saving = false } }
+                    }
+                }, primary = true, enabled = !saving, glyph = Glyph.BOOKMARK)
+                if (result == false) Label("Couldn’t save this bookmark. Try again.", Type.strong)
+            }
+        }
+        if (marks.isEmpty()) Label("No bookmarks yet", Type.quiet)
+        for (mark in marks) key(mark.id) {
+            val kind = if (mark.audio) "Audiobook" else "Ebook"
+            val open = shelf.onOpenMark?.takeIf { mark.available }
+            val remove = shelf.onRemoveMark
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f)) {
+                    TaskRow(ShelfTask(if (mark.available) kind else "$kind unavailable", mark.label,
+                        open?.let { { dismiss(); it(bookId, mark.id) } }))
+                }
+                if (remove != null) GlyphButton(Glyph.CLOSE, "Remove $kind bookmark at ${mark.label}", { removing = mark.id })
+            }
+            if (removing == mark.id && remove != null) FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                SrButton("Remove bookmark", { removing = null; remove(bookId, mark.id) })
+                SrButton("Keep", { removing = null })
+            }
+        }
+    }
+}

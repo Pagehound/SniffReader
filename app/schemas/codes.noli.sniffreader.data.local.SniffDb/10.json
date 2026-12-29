@@ -1,0 +1,1067 @@
+{
+  "formatVersion": 1,
+  "database": {
+    "version": 10,
+    "identityHash": "78487afaa92a130e3e0a6011211219d7",
+    "entities": [
+      {
+        "tableName": "books",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`accountKey` TEXT NOT NULL, `bookId` INTEGER NOT NULL, `uuid` TEXT NOT NULL, `title` TEXT NOT NULL, `sortTitle` TEXT NOT NULL, `authors` TEXT NOT NULL, `description` TEXT, `addedAt` INTEGER NOT NULL, `seriesId` INTEGER, `seriesIndex` REAL, `lastModified` TEXT, `detailsAt` INTEGER, `coverFile` TEXT, `epubFile` TEXT, `partialMd5` TEXT, `fileSize` INTEGER, `textMd5` TEXT, `lastOpenedAt` INTEGER, `downloadState` TEXT NOT NULL, `choice` TEXT NOT NULL DEFAULT 'NONE', `lastSpineIndex` INTEGER, `tags` TEXT NOT NULL DEFAULT '', `ownGenres` TEXT, `genresBefore` TEXT, `ownSeries` TEXT, `ownNumber` REAL, `hasText` INTEGER NOT NULL DEFAULT 1, PRIMARY KEY(`accountKey`, `bookId`))",
+        "fields": [
+          {
+            "fieldPath": "accountKey",
+            "columnName": "accountKey",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "bookId",
+            "columnName": "bookId",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "uuid",
+            "columnName": "uuid",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "title",
+            "columnName": "title",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "sortTitle",
+            "columnName": "sortTitle",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "authors",
+            "columnName": "authors",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "description",
+            "columnName": "description",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "addedAt",
+            "columnName": "addedAt",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "seriesId",
+            "columnName": "seriesId",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "seriesIndex",
+            "columnName": "seriesIndex",
+            "affinity": "REAL"
+          },
+          {
+            "fieldPath": "lastModified",
+            "columnName": "lastModified",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "detailsAt",
+            "columnName": "detailsAt",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "coverFile",
+            "columnName": "coverFile",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "epubFile",
+            "columnName": "epubFile",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "partialMd5",
+            "columnName": "partialMd5",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "fileSize",
+            "columnName": "fileSize",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "textMd5",
+            "columnName": "textMd5",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "lastOpenedAt",
+            "columnName": "lastOpenedAt",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "downloadState",
+            "columnName": "downloadState",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "choice",
+            "columnName": "choice",
+            "affinity": "TEXT",
+            "notNull": true,
+            "defaultValue": "'NONE'"
+          },
+          {
+            "fieldPath": "lastSpineIndex",
+            "columnName": "lastSpineIndex",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "tags",
+            "columnName": "tags",
+            "affinity": "TEXT",
+            "notNull": true,
+            "defaultValue": "''"
+          },
+          {
+            "fieldPath": "ownGenres",
+            "columnName": "ownGenres",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "genresBefore",
+            "columnName": "genresBefore",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "ownSeries",
+            "columnName": "ownSeries",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "ownNumber",
+            "columnName": "ownNumber",
+            "affinity": "REAL"
+          },
+          {
+            "fieldPath": "hasText",
+            "columnName": "hasText",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "1"
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "accountKey",
+            "bookId"
+          ]
+        }
+      },
+      {
+        "tableName": "series",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`accountKey` TEXT NOT NULL, `seriesId` INTEGER NOT NULL, `name` TEXT NOT NULL, `sortName` TEXT NOT NULL, PRIMARY KEY(`accountKey`, `seriesId`))",
+        "fields": [
+          {
+            "fieldPath": "accountKey",
+            "columnName": "accountKey",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "seriesId",
+            "columnName": "seriesId",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "name",
+            "columnName": "name",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "sortName",
+            "columnName": "sortName",
+            "affinity": "TEXT",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "accountKey",
+            "seriesId"
+          ]
+        }
+      },
+      {
+        "tableName": "reading_state",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`accountKey` TEXT NOT NULL, `bookId` INTEGER NOT NULL, `locatorJson` TEXT, `totalProgression` REAL NOT NULL, `status` TEXT NOT NULL, `finishedAt` INTEGER, `dirty` INTEGER NOT NULL, `markPending` INTEGER NOT NULL, `localRevision` INTEGER NOT NULL, `hydrated` INTEGER NOT NULL, `spineIndex` INTEGER, `lastServer_progress` TEXT, `lastServer_percentage` REAL, `lastServer_timestamp` INTEGER, `lastServer_deviceId` TEXT, `conflictServer_progress` TEXT, `conflictServer_percentage` REAL, `conflictServer_timestamp` INTEGER, `conflictServer_deviceId` TEXT, PRIMARY KEY(`accountKey`, `bookId`))",
+        "fields": [
+          {
+            "fieldPath": "accountKey",
+            "columnName": "accountKey",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "bookId",
+            "columnName": "bookId",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "locatorJson",
+            "columnName": "locatorJson",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "totalProgression",
+            "columnName": "totalProgression",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "status",
+            "columnName": "status",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "finishedAt",
+            "columnName": "finishedAt",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "dirty",
+            "columnName": "dirty",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "markPending",
+            "columnName": "markPending",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "localRevision",
+            "columnName": "localRevision",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "hydrated",
+            "columnName": "hydrated",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "spineIndex",
+            "columnName": "spineIndex",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "lastServer.progress",
+            "columnName": "lastServer_progress",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "lastServer.percentage",
+            "columnName": "lastServer_percentage",
+            "affinity": "REAL"
+          },
+          {
+            "fieldPath": "lastServer.timestamp",
+            "columnName": "lastServer_timestamp",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "lastServer.deviceId",
+            "columnName": "lastServer_deviceId",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "conflictServer.progress",
+            "columnName": "conflictServer_progress",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "conflictServer.percentage",
+            "columnName": "conflictServer_percentage",
+            "affinity": "REAL"
+          },
+          {
+            "fieldPath": "conflictServer.timestamp",
+            "columnName": "conflictServer_timestamp",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "conflictServer.deviceId",
+            "columnName": "conflictServer_deviceId",
+            "affinity": "TEXT"
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "accountKey",
+            "bookId"
+          ]
+        }
+      },
+      {
+        "tableName": "sync_meta",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`accountKey` TEXT NOT NULL, `lastSuccessAt` INTEGER, `lastResult` TEXT, PRIMARY KEY(`accountKey`))",
+        "fields": [
+          {
+            "fieldPath": "accountKey",
+            "columnName": "accountKey",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "lastSuccessAt",
+            "columnName": "lastSuccessAt",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "lastResult",
+            "columnName": "lastResult",
+            "affinity": "TEXT"
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "accountKey"
+          ]
+        }
+      },
+      {
+        "tableName": "collections",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `accountKey` TEXT NOT NULL, `name` TEXT NOT NULL, `serverId` INTEGER, `serverName` TEXT, `askedName` TEXT, `shared` INTEGER NOT NULL, `deleted` INTEGER NOT NULL)",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "accountKey",
+            "columnName": "accountKey",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "name",
+            "columnName": "name",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "serverId",
+            "columnName": "serverId",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "serverName",
+            "columnName": "serverName",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "askedName",
+            "columnName": "askedName",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "shared",
+            "columnName": "shared",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "deleted",
+            "columnName": "deleted",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": true,
+          "columnNames": [
+            "id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_collections_accountKey",
+            "unique": false,
+            "columnNames": [
+              "accountKey"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_collections_accountKey` ON `${TABLE_NAME}` (`accountKey`)"
+          }
+        ]
+      },
+      {
+        "tableName": "collection_books",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`collectionId` INTEGER NOT NULL, `bookId` INTEGER NOT NULL, `unsent` TEXT NOT NULL, PRIMARY KEY(`collectionId`, `bookId`))",
+        "fields": [
+          {
+            "fieldPath": "collectionId",
+            "columnName": "collectionId",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "bookId",
+            "columnName": "bookId",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "unsent",
+            "columnName": "unsent",
+            "affinity": "TEXT",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "collectionId",
+            "bookId"
+          ]
+        }
+      },
+      {
+        "tableName": "book_lookups",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`accountKey` TEXT NOT NULL, `bookId` INTEGER NOT NULL, `genres` TEXT NOT NULL, `at` INTEGER NOT NULL, `failed` INTEGER NOT NULL, PRIMARY KEY(`accountKey`, `bookId`))",
+        "fields": [
+          {
+            "fieldPath": "accountKey",
+            "columnName": "accountKey",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "bookId",
+            "columnName": "bookId",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "genres",
+            "columnName": "genres",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "at",
+            "columnName": "at",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "failed",
+            "columnName": "failed",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "accountKey",
+            "bookId"
+          ]
+        }
+      },
+      {
+        "tableName": "author_lookups",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`accountKey` TEXT NOT NULL, `name` TEXT NOT NULL, `photo` TEXT, `at` INTEGER NOT NULL, `failed` INTEGER NOT NULL, PRIMARY KEY(`accountKey`, `name`))",
+        "fields": [
+          {
+            "fieldPath": "accountKey",
+            "columnName": "accountKey",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "name",
+            "columnName": "name",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "photo",
+            "columnName": "photo",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "at",
+            "columnName": "at",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "failed",
+            "columnName": "failed",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "accountKey",
+            "name"
+          ]
+        }
+      },
+      {
+        "tableName": "files",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`accountKey` TEXT NOT NULL, `tree` TEXT NOT NULL, `path` TEXT NOT NULL, `documentId` TEXT NOT NULL, `stamp` TEXT, `bookId` INTEGER, `refused` INTEGER NOT NULL, PRIMARY KEY(`accountKey`, `tree`, `path`))",
+        "fields": [
+          {
+            "fieldPath": "accountKey",
+            "columnName": "accountKey",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "tree",
+            "columnName": "tree",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "path",
+            "columnName": "path",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "documentId",
+            "columnName": "documentId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "stamp",
+            "columnName": "stamp",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "bookId",
+            "columnName": "bookId",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "refused",
+            "columnName": "refused",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "accountKey",
+            "tree",
+            "path"
+          ]
+        }
+      },
+      {
+        "tableName": "recordings",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`accountKey` TEXT NOT NULL, `itemId` TEXT NOT NULL, `bookId` INTEGER NOT NULL, `title` TEXT NOT NULL, `authors` TEXT NOT NULL, `narrators` TEXT NOT NULL, `description` TEXT, `genres` TEXT NOT NULL, `series` TEXT, `number` REAL, `language` TEXT, `seconds` REAL NOT NULL, `chapters` TEXT NOT NULL, `files` TEXT NOT NULL, `addedAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, `readAt` INTEGER NOT NULL, `coverFile` TEXT, `coverOf` INTEGER, `separated` INTEGER NOT NULL, `audio` TEXT NOT NULL, `choice` TEXT NOT NULL, `proof` TEXT NOT NULL, `proofOf` TEXT, `firstWord` INTEGER, `firstSecond` REAL, PRIMARY KEY(`accountKey`, `itemId`))",
+        "fields": [
+          {
+            "fieldPath": "accountKey",
+            "columnName": "accountKey",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "itemId",
+            "columnName": "itemId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "bookId",
+            "columnName": "bookId",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "title",
+            "columnName": "title",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "authors",
+            "columnName": "authors",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "narrators",
+            "columnName": "narrators",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "description",
+            "columnName": "description",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "genres",
+            "columnName": "genres",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "series",
+            "columnName": "series",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "number",
+            "columnName": "number",
+            "affinity": "REAL"
+          },
+          {
+            "fieldPath": "language",
+            "columnName": "language",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "seconds",
+            "columnName": "seconds",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "chapters",
+            "columnName": "chapters",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "files",
+            "columnName": "files",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "addedAt",
+            "columnName": "addedAt",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "updatedAt",
+            "columnName": "updatedAt",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "readAt",
+            "columnName": "readAt",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "coverFile",
+            "columnName": "coverFile",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "coverOf",
+            "columnName": "coverOf",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "separated",
+            "columnName": "separated",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "audio",
+            "columnName": "audio",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "choice",
+            "columnName": "choice",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "proof",
+            "columnName": "proof",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "proofOf",
+            "columnName": "proofOf",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "firstWord",
+            "columnName": "firstWord",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "firstSecond",
+            "columnName": "firstSecond",
+            "affinity": "REAL"
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "accountKey",
+            "itemId"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_recordings_bookId",
+            "unique": false,
+            "columnNames": [
+              "bookId"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_recordings_bookId` ON `${TABLE_NAME}` (`bookId`)"
+          }
+        ]
+      },
+      {
+        "tableName": "listening_state",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`accountKey` TEXT NOT NULL, `itemId` TEXT NOT NULL, `seconds` REAL, `status` TEXT NOT NULL, `wasFinished` INTEGER NOT NULL, `finishedAt` INTEGER, `dirty` INTEGER NOT NULL, `markPending` INTEGER NOT NULL, `onlyFollowed` INTEGER NOT NULL, `localRevision` INTEGER NOT NULL, `hydrated` INTEGER NOT NULL, `backdate` INTEGER NOT NULL, `lastListenedAt` INTEGER, `startedAt` REAL, `lastServer_seconds` REAL, `lastServer_finished` INTEGER, `lastServer_at` INTEGER, `sending_seconds` REAL, `sending_finished` INTEGER, `sending_revision` INTEGER, `conflictServer_seconds` REAL, `conflictServer_finished` INTEGER, `conflictServer_at` INTEGER, PRIMARY KEY(`accountKey`, `itemId`))",
+        "fields": [
+          {
+            "fieldPath": "accountKey",
+            "columnName": "accountKey",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "itemId",
+            "columnName": "itemId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "seconds",
+            "columnName": "seconds",
+            "affinity": "REAL"
+          },
+          {
+            "fieldPath": "status",
+            "columnName": "status",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "wasFinished",
+            "columnName": "wasFinished",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "finishedAt",
+            "columnName": "finishedAt",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "dirty",
+            "columnName": "dirty",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "markPending",
+            "columnName": "markPending",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "onlyFollowed",
+            "columnName": "onlyFollowed",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "localRevision",
+            "columnName": "localRevision",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "hydrated",
+            "columnName": "hydrated",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "backdate",
+            "columnName": "backdate",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "lastListenedAt",
+            "columnName": "lastListenedAt",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "startedAt",
+            "columnName": "startedAt",
+            "affinity": "REAL"
+          },
+          {
+            "fieldPath": "lastServer.seconds",
+            "columnName": "lastServer_seconds",
+            "affinity": "REAL"
+          },
+          {
+            "fieldPath": "lastServer.finished",
+            "columnName": "lastServer_finished",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "lastServer.at",
+            "columnName": "lastServer_at",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "sending.seconds",
+            "columnName": "sending_seconds",
+            "affinity": "REAL"
+          },
+          {
+            "fieldPath": "sending.finished",
+            "columnName": "sending_finished",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "sending.revision",
+            "columnName": "sending_revision",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "conflictServer.seconds",
+            "columnName": "conflictServer_seconds",
+            "affinity": "REAL"
+          },
+          {
+            "fieldPath": "conflictServer.finished",
+            "columnName": "conflictServer_finished",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "conflictServer.at",
+            "columnName": "conflictServer_at",
+            "affinity": "INTEGER"
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "accountKey",
+            "itemId"
+          ]
+        }
+      },
+      {
+        "tableName": "tied",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`accountKey` TEXT NOT NULL, `itemId` TEXT NOT NULL, `pageRevision` INTEGER, `audioRevision` INTEGER, `word` INTEGER, `second` REAL, `led` TEXT, `pageNote` TEXT, `audioNote` TEXT, `pageWord` INTEGER, `pageWordOf` INTEGER, `audioWord` INTEGER, `audioWordOf` INTEGER, PRIMARY KEY(`accountKey`, `itemId`))",
+        "fields": [
+          {
+            "fieldPath": "accountKey",
+            "columnName": "accountKey",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "itemId",
+            "columnName": "itemId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "pageRevision",
+            "columnName": "pageRevision",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "audioRevision",
+            "columnName": "audioRevision",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "word",
+            "columnName": "word",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "second",
+            "columnName": "second",
+            "affinity": "REAL"
+          },
+          {
+            "fieldPath": "led",
+            "columnName": "led",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "pageNote",
+            "columnName": "pageNote",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "audioNote",
+            "columnName": "audioNote",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "pageWord",
+            "columnName": "pageWord",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "pageWordOf",
+            "columnName": "pageWordOf",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "audioWord",
+            "columnName": "audioWord",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "audioWordOf",
+            "columnName": "audioWordOf",
+            "affinity": "INTEGER"
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "accountKey",
+            "itemId"
+          ]
+        }
+      },
+      {
+        "tableName": "heard",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`accountKey` TEXT NOT NULL, `itemId` TEXT NOT NULL, `of` TEXT NOT NULL, `piece` INTEGER NOT NULL, `tries` INTEGER NOT NULL, `words` BLOB, PRIMARY KEY(`accountKey`, `itemId`, `of`, `piece`))",
+        "fields": [
+          {
+            "fieldPath": "accountKey",
+            "columnName": "accountKey",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "itemId",
+            "columnName": "itemId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "of",
+            "columnName": "of",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "piece",
+            "columnName": "piece",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "tries",
+            "columnName": "tries",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "words",
+            "columnName": "words",
+            "affinity": "BLOB"
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "accountKey",
+            "itemId",
+            "of",
+            "piece"
+          ]
+        }
+      },
+      {
+        "tableName": "audio_meta",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`accountKey` TEXT NOT NULL, `lastSuccessAt` INTEGER, `lastResult` TEXT, `lastBookId` INTEGER NOT NULL, PRIMARY KEY(`accountKey`))",
+        "fields": [
+          {
+            "fieldPath": "accountKey",
+            "columnName": "accountKey",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "lastSuccessAt",
+            "columnName": "lastSuccessAt",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "lastResult",
+            "columnName": "lastResult",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "lastBookId",
+            "columnName": "lastBookId",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "accountKey"
+          ]
+        }
+      }
+    ],
+    "setupQueries": [
+      "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '78487afaa92a130e3e0a6011211219d7')"
+    ]
+  }
+}

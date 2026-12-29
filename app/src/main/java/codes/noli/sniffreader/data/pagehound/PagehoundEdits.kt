@@ -1,0 +1,304 @@
+package codes.noli.sniffreader.data.pagehound
+
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+
+/** Public wire names, grouped by the revision each consumes. */
+internal val String.resource: String
+    get() = when (this) {
+        "bookmark", "unbookmark" -> "bookmarks"
+        "place", "import", "resolve" -> "place"
+        "join", "separate" -> "pair"
+        else -> this
+    }
+
+internal fun JsonObject.revision(kind: String): Long = when (val key = kind.resource) {
+    "analysis", "place" -> obj(key)?.long("revision") ?: 0L
+    else -> long("${key}Revision")
+}
+
+internal fun JsonObject.patch(write: kotlinx.serialization.json.JsonObjectBuilder.() -> Unit) =
+    buildJsonObject { for ((k, v) in this@patch) put(k, v); write() }
+
+/** A later operation must keep the original before-image unless we can prove which of our writes superseded it. */
+internal fun PagehoundChange.dependsOn(earlier: PagehoundChange): Boolean {
+    if (sequence <= earlier.sequence) return false
+    if (kind == "collection" || earlier.kind == "collection") return kind == earlier.kind && item == earlier.item
+    if (item != earlier.item && other != earlier.item && item != earlier.other &&
+        (other == null || other != earlier.other)) return false
+    val a = kind.resource
+    val b = earlier.kind.resource
+    if (a == b) return true
+    val paired = setOf("pair", "place", "analysis", "rating", "follow")
+    return (a == "pair" && b in paired) || (b == "pair" && a in paired) ||
+        (a == "place" && b == "follow")
+}
+
+internal val PagehoundChange.targets: List<String>
+    get() = when (kind) {
+        "finishPreference", "collection" -> emptyList()
+        else -> listOfNotNull(item, other)
+    }
+
+/** A withdrawn edition must not send private anchors again, even to recover an uncertain receipt. */
+internal fun PagehoundChange.checkEdition(entries: Map<String, PagehoundEntry>): String? {
+    if (targets.isEmpty()) return null
+    if (targets.any { it !in entries }) return "An edition is no longer available."
+    val json = entries.getValue(item).confirmed
+    if (json.str("generation") != body.str("generation")) return "This edition has changed."
+    if (other != null && entries.getValue(other).confirmed.str("generation") != body.str("otherGeneration")) {
+        return "The paired edition has changed."
+    }
+    return null
+}
+
+/** Underscored fields are device bookkeeping. Pagehound receives only the original direct observation. */
+internal val PagehoundChange.wire: JsonObject
+    get() = if (kind == "place") JsonObject(body - "_follow" - "_parent" - "_otherRestore") else body
+
+private fun PagehoundChange.samePlaces(entries: Map<String, PagehoundEntry>): Boolean {
+    val left = entries[item]?.confirmed ?: return false
+    val right = entries[other]?.confirmed ?: return false
+    val expected = body
+    return left.str("pair") == other && right.str("pair") == item &&
+        left.str("generation") == expected.str("generation") && right.str("generation") == expected.str("otherGeneration") &&
+        left.revision("place") == expected.long("base") && right.revision("place") == expected.long("otherBase") &&
+        left.revision("pair") == expected.long("pairRevision") &&
+        left.revision("follow") == expected.long("followRevision") && right.revision("follow") == expected.long("followRevision") &&
+        left.str("mapId") == expected.str("mapId") && right.str("mapId") == expected.str("mapId")
+}
+
+internal fun PagehoundChange.checkTarget(entries: Map<String, PagehoundEntry>): String? {
+    if (targets.isEmpty()) return null
+    checkEdition(entries)?.let { return it }
+    val json = entries.getValue(item).confirmed
+    if (kind == "place" && (body.str("action") == "restore" || "_follow" in body || "_parent" in body || body.bool("consent")) && !samePlaces(entries))
+        return "One of these places has changed."
+    if (kind == "analysis" && body.str("job") != json.obj("analysis")?.str("id").orEmpty()) {
+        return "The analysis job has changed."
+    }
+    if (kind in setOf("rating", "analysis", "place", "import", "follow") && other.orEmpty() != json.str("pair")) {
+        return "The paired edition has changed."
+    }
+    if (kind == "separate" && other != json.str("pair")) return "The paired edition has changed."
+    return null
+}
+
+/**
+ * Only advance a dependent base when the acknowledged write consumed the very same base.
+ * Side A and B can swap on a read → listen → read sequence. Never infer a change on the other
+ * side from the local follow setting. The receipt must explicitly say it moved.
+ */
+internal fun PagehoundChange.after(previous: PagehoundChange, receipt: JsonObject): PagehoundChange {
+    if (attempted || error != null || !dependsOn(previous)) return this
+    val before = previous.body
+    val next = body
+    if (kind == "place" && next.str("_parent") == previous.id) {
+        // A direct move made from a provisional destination must not silently consume a different
+        // server result. Keep that observation for review, even when the parent itself succeeded.
+        val preview = before.obj("_follow")
+        val actual = receipt.obj("otherPlace")
+        if (preview != null && ("tied" in receipt && !receipt.bool("tied") || !preview.matches(actual)))
+            return copy(error = "The places no longer match.")
+    }
+    val revised = next.patch {
+        fun advance(target: String?, key: String) {
+            if (target == null || key !in next) return
+            val first = target == previous.item
+            if (!first && previous.other != target) return
+            val prior = when {
+                first || previous.kind in setOf("follow", "analysis") -> "base"
+                else -> "otherBase"
+            }
+            val result = if (first) "revision" else "otherRevision"
+            if (receipt[result] == null || receipt[result] == JsonNull || prior !in before || next.long(key) != before.long(prior)) return
+            put(key, receipt.integer(result))
+            if (kind == "analysis" && previous.kind == "analysis" && next.str("job") == before.str("job")) {
+                receipt["job"]?.let { put("job", it) }
+            }
+        }
+        when {
+            previous.kind.resource == kind.resource -> {
+                advance(item, "base")
+                advance(other, "otherBase")
+            }
+            previous.kind.resource == "pair" -> advance(item, "pairRevision")
+            previous.kind == "follow" -> advance(item, "followRevision")
+        }
+    }
+    return if (revised == next) this else copy(payload = revised.toString())
+}
+
+private fun JsonObject.matches(actual: JsonObject?): Boolean {
+    if (actual == null) return bool("unchanged")
+    if (actual.bool("finished")) return false
+    val target = obj("place") ?: return false
+    if ("seconds" in target) return "seconds" in actual && target.num("seconds") == actual.num("seconds")
+    val wanted = target.obj("anchor") ?: return false
+    val anchor = actual.obj("anchor") ?: return false
+    return "word" in wanted && listOf("word", "version", "generation").all { wanted[it] == anchor[it] }
+}
+
+private fun JsonObject.withRevision(resource: String, revision: Long?): JsonObject =
+    if (revision == null) this else patch { put("${resource}Revision", revision) }
+
+/**
+ * Preview a direct action over its last confirmed version. Passing a receipt promotes that action to
+ * acknowledged state until a fresh catalog arrives. A cached follow is usable only as a pending projection.
+ */
+internal fun JsonObject.applyChange(
+    operation: PagehoundChange,
+    target: String,
+    receipt: JsonObject? = null,
+    preview: JsonObject? = null,
+): JsonObject {
+    val body = operation.body
+    val first = target == operation.item
+    val revision = receipt?.let { it[if (first) "revision" else "otherRevision"] as? JsonPrimitive }
+        ?.content?.toLongOrNull()
+    val resource = operation.kind.resource
+    val result = when (operation.kind) {
+        "rating" -> patch { put("rating", body.long("stars")) }
+        "follow" -> patch { put("follow", body.str("mode")) }
+        "metadata" -> patch {
+            for (k in listOf("title", "author", "description", "genres", "series", "number")) body[k]?.let { put(k, it) }
+        }
+        "bookmark", "unbookmark" -> patch {
+            val marks = objects("bookmarks")
+            val next = if (operation.kind == "unbookmark") {
+                marks.filter { it.str("id") != body.str("bookmark") }
+            } else {
+                val bookmark = buildJsonObject {
+                    put("id", operation.id)
+                    for (k in listOf("seconds", "spine", "paragraph", "anchor", "label")) body[k]?.let { put(k, it) }
+                    if (revision != null) put("revision", revision)
+                    if (receipt == null) put("pending", true)
+                }
+                listOf(bookmark) + marks.filter { it.str("id") != operation.id }
+            }
+            put("bookmarks", JsonArray(next))
+        }
+        "join", "separate" -> patch {
+            if (operation.kind == "separate") put("pair", JsonNull)
+            else put("pair", if (first) operation.other else operation.item)
+            put("analysis", JsonNull)
+            put("mapId", JsonNull)
+            put("tied", false)
+        }
+        "analysis" -> return patch {
+            if (receipt == null) put("analysisPending", body.str("action"))
+            else {
+                val job = obj("analysis") ?: buildJsonObject {}
+                put("analysis", receipt.obj("analysis") ?: job.patch {
+                    receipt["job"]?.let { put("id", it) }
+                    revision?.let { put("revision", it) }
+                })
+            }
+        }
+        "place", "import", "resolve" -> return patch {
+            if (operation.kind == "import") {
+                if (receipt != null) put("migrationHeld", body.bool("hold"))
+                if (body.str("action") == "release") return@patch
+            }
+            if (operation.kind == "resolve" && receipt != null) {
+                put("held", JsonArray(objects("held").filterNot { it.str("id") == body.str("held") }))
+            }
+            val place = obj("place") ?: buildJsonObject {}
+            val previousKey = if (first) "previous" else "otherPrevious"
+            receipt?.get(previousKey)?.let { put("previous", it) }
+            if (receipt == null && body.str("action") == "restore") {
+                val restored = if (first) JsonObject(body.filterKeys {
+                    it in setOf("seconds", "spine", "paragraph", "anchor", "finished")
+                }) else body.obj("_otherRestore")
+                put("tied", false)
+                if (restored != null) {
+                    put("previous", JsonNull)
+                    put("place", restored.patch {
+                        put("revision", place.long("revision"))
+                        put("restoring", true)
+                        put("pending", true)
+                    })
+                }
+                return@patch
+            }
+            val confirmed = receipt?.obj(if (first) "place" else "otherPlace")
+            val tied = when {
+                receipt == null -> preview != null
+                "tied" in receipt -> receipt.bool("tied")
+                else -> operation.kind == "place" && body.str("action") in setOf("read", "listen", "rewind", "bookmark") &&
+                    !body.bool("finished") && receipt.obj("otherPlace")?.bool("finished") == false
+            }
+            put("tied", tied)
+            if (!first && preview != null && receipt == null) {
+                put("place", checkNotNull(preview.obj("place")).patch {
+                    put("revision", place.long("revision"))
+                    put("pending", true)
+                    put("derived", true)
+                    put("parent", operation.id)
+                })
+            } else if (!first && receipt != null && confirmed == null && revision != null) {
+                put("place", place.patch { put("revision", revision); put("updated", 0) })
+            } else if (first || confirmed != null) {
+                put("place", confirmed ?: place.patch {
+                    // A revision-only receipt says nothing about the new server timestamp.
+                    if (receipt != null) put("updated", 0)
+                    if (operation.kind == "place" && receipt == null) {
+                        if (place.bool("restoring")) put("restoring", false)
+                        put("derived", false)
+                        put("parent", operation.id)
+                    }
+                    if (operation.kind != "resolve") {
+                        for (k in listOf("seconds", "spine", "paragraph", "anchor", "finished")) body[k]?.let { put(k, it) }
+                    }
+                    if (receipt == null) put("pending", true)
+                    revision?.let { put("revision", it) }
+                })
+            }
+        }
+        else -> return this
+    }
+    return result.withRevision(resource, revision)
+}
+
+/** Check both sides against the same snapshot before showing any derived destination. */
+internal fun Map<String, PagehoundEntry>.overlay(
+    pending: List<PagehoundChange>, previews: Boolean = true,
+): List<PagehoundEntry> {
+    val changes = pending.flatMap { op -> op.targets.map { it to op } }.groupBy({ it.first }, { it.second })
+    return values.map { entry ->
+        val edits = changes[entry.item].orEmpty()
+        if (edits.isEmpty()) return@map entry.copy(pendingData = null)
+        val original = entry.confirmed
+        val canFollow = previews && edits.none { op ->
+            when (op.kind.resource) {
+                "follow", "pair" -> true
+                "place" -> op.error != null || op.kind != "place" || !op.samePlaces(this) ||
+                    op.targets.any { item ->
+                        val json = getValue(item).confirmed
+                        val fields = op.body
+                        val follow = fields.obj("_follow")
+                        val allowed = json.str("follow") == "together" || fields.bool("consent") && json.str("follow") == "ask"
+                        !json.bool("canDownload") || json.bool("migrationHeld") || json.objects("held").isNotEmpty() ||
+                            follow != null && (!allowed || follow.bool("requiresTie") && !json.bool("tied"))
+                    }
+                else -> false
+            }
+        }
+        var visible = original
+        for (change in edits) {
+            if (change.error != null && change.kind != "place") continue
+            // Preserve a stale restoration as a review candidate only. Never move its
+            // companion over a newer revision when installing a fresh catalog.
+            if (change.body.str("action") == "restore" && (change.error != null || !change.samePlaces(this))) continue
+            val key = if (change.item == entry.item) "generation" else "otherGeneration"
+            if (change.body.str(key) != original.str("generation")) continue
+            val preview = if (canFollow) change.body.obj("_follow") else null
+            visible = visible.applyChange(change, entry.item, preview = preview)
+        }
+        entry.copy(pendingData = if (visible == original) null else visible.toString())
+    }
+}

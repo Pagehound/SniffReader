@@ -1,0 +1,16 @@
+Sniff Reader
+Copyright 2026 MelonSmasher
+
+Sniff Reader's original source code is licensed under the GNU Affero General
+Public License, version 3 only (AGPL-3.0-only). See LICENSE.
+
+The dog and book artwork shared with Pagehound is excluded from the
+source code license. Literata and Atkinson Hyperlegible Next are distributed
+under the SIL Open Font License. Their license texts are in the app's
+licenses directory.
+
+The Gradle wrapper, third-party libraries and downloaded speech model
+retain their respective licenses. The app uses sherpa-onnx from k2-fsa
+and the streaming English Zipformer model for local speech recognition.
+The Apache License, version 2.0, is in licenses/Apache-2.0.txt in the app
+and app/src/main/assets/licenses/Apache-2.0.txt in the source tree.

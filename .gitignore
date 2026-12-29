@@ -1,0 +1,33 @@
+# Machine configuration and signing material
+local.properties
+keystore.properties
+.env
+.env.*
+*.jks
+*.keystore
+*.key
+*.p12
+*.pem
+
+# Builds and downloaded speech dependencies
+.kotlin/
+.gradle/
+build/
+.cxx/
+.externalNativeBuild/
+app/ear/
+dist/
+*.apk
+*.aab
+
+# Editors, captures and local data
+.idea/
+*.iml
+.DS_Store
+captures/
+*.log
+*.epub
+*.m4b
+*.sqlite*
+*.db
+*.db-*
