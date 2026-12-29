@@ -298,7 +298,7 @@ private fun DestinationBar(tab: HomeTab, browse: (HomeTab) -> Unit) = Column(Mod
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val destinations = listOf(HomeTab.HOME to Glyph.HOME, HomeTab.BOOKS to Glyph.LIBRARY, HomeTab.COLLECTIONS to Glyph.COLLECTIONS)
         val names = destinations.map { (dest, _) -> if (dest == HomeTab.BOOKS) "Library" else dest.title }
-        val showNames = labelsFit(maxWidth / destinations.size - 50.dp, names)
+        val showNames = labelSize(names).width <= maxWidth / destinations.size - 50.dp
         Row(Modifier.fillMaxWidth()) {
             for ((index, item) in destinations.withIndex()) {
                 val (dest, glyph) = item
@@ -320,9 +320,10 @@ private fun DestinationBar(tab: HomeTab, browse: (HomeTab) -> Unit) = Column(Mod
 @Composable
 internal fun <T> PillTabs(
     views: List<T>, tab: T, title: (T) -> String, browse: (T) -> Unit, modifier: Modifier, across: Int,
+    icon: ((T) -> Glyph)? = null, showNames: Boolean = true,
 ) {
     val scale = LocalDensity.current.fontScale
-    val inset = when { scale <= 1.2f -> 8.dp; scale <= 1.5f -> 4.dp; else -> 0.dp }
+    val inset = when { icon != null || scale <= 1.2f -> 8.dp; scale <= 1.5f -> 4.dp; else -> 0.dp }
     Column(modifier) {
         for (row in views.chunked(across)) Box(Modifier.fillMaxWidth()) {
             Box(Modifier.matchParentSize().padding(vertical = inset)
@@ -331,11 +332,16 @@ internal fun <T> PillTabs(
                 for (view in row) {
                     val selected = view == tab
                     Box(Modifier.weight(1f).selectable(selected, role = Role.Tab) { browse(view) }
+                        .semantics { if (!showNames) contentDescription = title(view) }
                         .heightIn(min = Dim.touch).padding(vertical = inset + 4.dp)
                         .background(if (selected) Ink.Black else Ink.White, RoundedCornerShape(50)),
                         contentAlignment = Alignment.Center) {
-                        Label(title(view), if (selected) Type.strong.copy(color = Ink.White) else Type.body,
-                            align = TextAlign.Center)
+                        val style = if (selected) Type.strong.copy(color = Ink.White) else Type.body
+                        if (icon == null) Label(title(view), style, align = TextAlign.Center)
+                        else Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            GlyphMark(icon(view), 22.dp, style.color)
+                            if (showNames) Label(title(view), style, lines = 1)
+                        }
                     }
                 }
             }
@@ -343,20 +349,33 @@ internal fun <T> PillTabs(
     }
 }
 
-/** On narrow readers the selected destination already says Library. Keep room for two rows of covers. */
+private val libraryIcons = mapOf(
+    HomeTab.BOOKS to Glyph.VOLUME, HomeTab.AUTHORS to Glyph.AUTHOR,
+    HomeTab.SERIES to Glyph.SERIES, HomeTab.GENRES to Glyph.GENRE,
+)
+
+/** Give the tab names priority over the redundant Library heading. */
 @Composable
 private fun LibraryBar(tab: HomeTab, filtered: Boolean, browse: (HomeTab) -> Unit, filters: () -> Unit) {
-    val scale = LocalDensity.current.fontScale
-    val views = listOf(HomeTab.BOOKS, HomeTab.AUTHORS, HomeTab.SERIES, HomeTab.GENRES)
+    val views = libraryIcons.keys.toList()
     BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = Dim.margin, vertical = 8.dp)) {
-        val heading = maxWidth >= 580.dp * maxOf(scale, 1f)
-        val inline = maxWidth >= maxOf(232.dp, 332.dp * scale) + 64.dp
+        val besideFilter = maxWidth - Dim.touch - 8.dp
+        val oneRow = Dim.touch * views.size + 8.dp
+        val inline = besideFilter >= oneRow
+        val across = if (maxWidth >= oneRow) views.size else 2
+        // Icon, gap and 4 dp on either side, plus the outline's outer padding.
+        val label = labelSize(views.map { it.title })
+        val named = (label.width + 22.dp + 6.dp + 8.dp) * across + 8.dp
+        // Keep the outline level with Filters, including at large accessibility sizes.
+        val lineFits = label.height <= Dim.touch - 24.dp
+        val showNames = lineFits && named <= (if (inline) besideFilter else maxWidth)
+        val heading = !inline || named + labelSize(listOf("Library"), Type.screen).width + 24.dp <= besideFilter
         @Composable fun choices(modifier: Modifier) {
-            PillTabs(views, tab, { it.title }, browse, modifier, if (maxWidth < maxOf(232.dp, 332.dp * scale)) 2 else 4)
+            PillTabs(views, tab, { it.title }, browse, modifier, across, libraryIcons::getValue, showNames)
         }
         Column {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                if (heading || !inline) Label("Library", Type.screen, if (inline) Modifier.padding(end = 24.dp) else Modifier.weight(1f), lines = 1)
+                if (heading) Label("Library", Type.screen, if (inline) Modifier.padding(end = 24.dp) else Modifier.weight(1f), lines = 1)
                 if (inline) choices(Modifier.weight(1f))
                 GlyphButton(if (filtered) Glyph.FILTER_ON else Glyph.FILTER, "Filters", filters,
                     Modifier.padding(start = 8.dp).drawBehind {

@@ -72,6 +72,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import codes.noli.sniffreader.R
 import codes.noli.sniffreader.domain.AudioChapter
@@ -129,12 +130,14 @@ enum class ReadingMode(val title: String, val icon: Glyph) {
     READ("Read", Glyph.BOOK), LISTEN("Listen", Glyph.HEADPHONES), ALONG("Read Along", Glyph.BOTH),
 }
 
-/** Reserve room for the widest selected label so changing tabs never shifts the row. */
+/** Reserve room for the largest selected label so changing tabs never shifts the row. */
 @Composable
-internal fun labelsFit(space: Dp, names: List<String>): Boolean {
+internal fun labelSize(names: List<String>, style: TextStyle = Type.strong): DpSize {
     val measurer = rememberTextMeasurer()
-    val pixels = with(LocalDensity.current) { space.toPx() }
-    return names.all { measurer.measure(it, Type.strong, softWrap = false).size.width <= pixels }
+    val sizes = names.map { measurer.measure(it, style, softWrap = false).size }
+    return with(LocalDensity.current) {
+        DpSize(sizes.maxOf { it.width }.toDp(), sizes.maxOf { it.height }.toDp())
+    }
 }
 
 /** Same order on the shelf, the page and the player. Only a live view is selected. */
@@ -146,7 +149,7 @@ internal fun ModeBar(
 ) = Column(modifier.fillMaxWidth()) {
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         // Two gaps, three equally sized controls. Leave breathing room on either side.
-        val showNames = labelsFit((maxWidth - 24.dp) / 3 - 68.dp, ReadingMode.entries.map { it.title })
+        val showNames = labelSize(ReadingMode.entries.map { it.title }).width <= (maxWidth - 24.dp) / 3 - 68.dp
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             for (mode in ReadingMode.entries) {
                 val enabled = when (mode) {
@@ -215,9 +218,13 @@ enum class Glyph(val draw: DrawScope.(Stroke) -> Unit = {}, val vector: Int? = n
     SEARCH({ s -> drawCircle(Ink.Black, size.minDimension * .29f, Offset(size.width * .43f, size.height * .43f), style = s); line(s, .65f to .65f, .86f to .86f) }),
     UP({ s -> line(s, .22f to .64f, .5f to .36f, .78f to .64f) }),
     HOME(vector = R.drawable.house),
+    VOLUME(vector = R.drawable.volume),
+    AUTHOR(vector = R.drawable.author),
+    SERIES(vector = R.drawable.series),
+    GENRE(vector = R.drawable.genre),
     LIBRARY(vector = R.drawable.books),
     COLLECTIONS(vector = R.drawable.shelves),
-    ACTIVITY(vector = R.drawable.pulse),
+    ACTIVITY(vector = R.drawable.activity_clock),
     BOOKMARK({ s -> line(s, .22f to .12f, .78f to .12f, .78f to .9f, .5f to .7f, .22f to .9f, .22f to .12f) }),
     MORE({ for (x in listOf(.2f, .5f, .8f)) drawCircle(Ink.Black, size.minDimension * .076f, Offset(size.width * x, size.height * .5f)) }),
     MOON({ s ->

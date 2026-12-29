@@ -222,13 +222,34 @@ abstract class Screens(private val folder: String, private val textSize: Float) 
         }
         val filter = rule.onNodeWithContentDescription("Filters").fetchSemanticsNode().boundsInRoot
         for (tab in listOf("Series", "Authors", "Genres", "Books")) {
-            val bounds = rule.onNode(hasText(tab) and isSelectable()).assertWidthIsAtLeast(56.dp)
-                .assertHeightIsAtLeast(56.dp).fetchSemanticsNode().boundsInRoot
-            if (folder.isEmpty()) {
-                org.junit.Assert.assertTrue("$tab extends beyond Filters", bounds.top >= filter.top && bounds.bottom <= filter.bottom)
-            }
+            val choice = if (folder.isEmpty()) rule.onNode(hasText(tab) and isSelectable()) else rule.onNodeWithContentDescription(tab)
+            val bounds = choice.assertWidthIsAtLeast(56.dp).assertHeightIsAtLeast(56.dp).fetchSemanticsNode().boundsInRoot
+            if (tab == "Books") choice.assertIsSelected()
+            org.junit.Assert.assertTrue("$tab extends beyond Filters", bounds.top >= filter.top && bounds.bottom <= filter.bottom)
         }
     }
+    @Test fun libraryIconsAtLargestText() {
+        RuntimeEnvironment.setFontScale(2f)
+        val active = mutableStateOf(HomeTab.BOOKS)
+        rule.setContent {
+            SrTheme {
+                Box(Modifier.fillMaxSize().padding(top = 40.dp, bottom = 41.dp)) {
+                    HomeScreen(library(b = tagged), Settings(), active.value, Shelf.ALL, Where.ANYWHERE,
+                        HomeActions(onTab = { active.value = it }), now)
+                }
+            }
+        }
+        val filter = rule.onNodeWithContentDescription("Filters").fetchSemanticsNode().boundsInRoot
+        for (name in listOf("Books", "Authors", "Series", "Genres")) {
+            rule.onNode(hasText(name) and isSelectable()).assertDoesNotExist()
+            val choice = rule.onNodeWithContentDescription(name)
+            choice.assertIsDisplayed().assertWidthIsAtLeast(56.dp).assertHeightIsAtLeast(56.dp).performClick()
+            val bounds = choice.assertIsSelected().fetchSemanticsNode().boundsInRoot
+            org.junit.Assert.assertTrue("$name extends beyond Filters", bounds.top >= filter.top && bounds.bottom <= filter.bottom)
+        }
+        rule.captureScreen("src/test/screenshots/${folder}home-genres-largest.png")
+    }
+
     private val tagged = codes.noli.sniffreader.domain.Genres.fill(books.mapIndexed { i, b -> b.copy(tags = listOf(listOf("Fantasy"), listOf("Mystery"), listOf("Classics", "Romance"))[if (b.seriesId == null) 2 else i % 2]) })
     /** Someone drawn, not a real person. */
     private fun face(name: String): String {
