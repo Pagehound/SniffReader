@@ -166,7 +166,7 @@ internal fun DownloadPanel(audio: Audio, download: AudioDownload?, online: Boole
                 else -> "$amount saved"
             }
             Label(detail, Type.quiet, Modifier.padding(end = 12.dp))
-            if (audio.failed) SrButton("Try again", { actions.onGet(audio.itemId) })
+            if (audio.failed) SrButton("Try again", { actions.onGet(audio.itemId) }, glyph = Glyph.DOWNLOAD)
             else SrButton("Cancel download", { actions.onRemove(audio.itemId) })
         }
     }
@@ -193,7 +193,7 @@ fun AudiobookScreen(book: LibraryBook, audio: Audio, online: Boolean, actions: A
                 }
                 else if (audio.onItsWay || info.audioDownload && audio.failed && download != null && download.saved > 0) DownloadPanel(audio, download, online, actions)
                 else Setting(whereAudio(audio), AudioRules.size(audio.size) + if (!audio.here && !online) ". Listening needs Wi-Fi." else "") {
-                    if (audio.here) SrButton("Remove audiobook", { actions.onRemove(audio.itemId) }) else if (info.audioDownload) SrButton(if (audio.failed) "Try again" else "Get audiobook", { actions.onGet(audio.itemId) })
+                    if (audio.here) SrButton("Remove audiobook", { actions.onRemove(audio.itemId) }) else if (info.audioDownload) SrButton(if (audio.failed) "Try again" else "Get audiobook", { actions.onGet(audio.itemId) }, glyph = Glyph.DOWNLOAD)
                 }
                 if (book.hasText && info.remote == null) Label(when {
                     audio.proof == Proof.DIFFERENT -> "It isn't the same text as the ebook, so page and audio stay apart."
@@ -205,7 +205,7 @@ fun AudiobookScreen(book: LibraryBook, audio: Audio, online: Boolean, actions: A
                     when {
                         !book.downloaded || !audio.here -> Label(when {
                             audio.onItsWay && book.downloaded -> "You can analyze this pair once the download finishes."
-                            !book.downloaded && !audio.here && !audio.onItsWay -> "Download both books to analyze them for read-along."
+                            !book.downloaded && !audio.here && !audio.onItsWay -> "Download both books to analyze them for Read Along."
                             !book.downloaded -> "Download the ebook from the book page to analyze this pair."
                             else -> "Download the audiobook to analyze this pair."
                         }, Type.quiet, Modifier.padding(top = 12.dp))
@@ -410,7 +410,7 @@ fun ListenScreen(
                 val question = playing.question?.takeIf { !playing.on }
                 when {
                     playing.trouble == VoiceTrouble.FOLDER -> Column(Modifier.padding(Dim.margin), Arrangement.spacedBy(12.dp)) {
-                        if (audio.here) SrButton("Listen", { actions.onListen(book.bookId) })
+                        if (audio.here) ListenButton(ListenStep.LISTEN, { actions.onListen(book.bookId) })
                         else {
                             Label(troubleText(VoiceTrouble.FOLDER))
                             CheckAudioFolder(folder, actions)

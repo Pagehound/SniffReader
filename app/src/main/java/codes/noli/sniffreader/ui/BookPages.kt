@@ -222,7 +222,7 @@ fun BookScreen(
                         TaskRow(ShelfTask("Audiobook download", downloadSummary(audio, download, online), goToAudio))
                     if (pair && status != null) Column(Modifier.fillMaxWidth().heightIn(min = Dim.touch)
                         .clickable(role = Role.Button, onClick = analyze).padding(bottom = 14.dp)) {
-                        TaskRow(ShelfTask(if (info.ready == true) "Read-along update" else "Read-along analysis", "$owner · $status"), showChevron = true)
+                        TaskRow(ShelfTask(if (info.ready == true) "Read Along update" else "Read Along analysis", "$owner · $status"), showChevron = true)
                         val percent = if (job != null) job.percent else analysis?.percent?.takeIf { analysis.active || it > 0 }
                         if (percent != null) Waveform(percent / 100.0, Modifier.height(38.dp))
                     }
@@ -239,12 +239,12 @@ fun BookScreen(
             BookPanel.ALONG -> when {
                 info.conflict != null || info.ready == true -> AlongSheet(book, info, close)
                 job != null -> RemotePanel(book, info, job, download, online, actions, audioActions, close)
-                else -> PageSheet("Read along", close) {
+                else -> PageSheet("Read Along", close) {
                     when {
                         audio == null -> Label("This book has no recording.")
                         audio.proof == Proof.DIFFERENT -> Label("The recording doesn’t match this ebook.")
                         !book.downloaded && info.ebookDownload -> {
-                            Label("Download the ebook to read along.", modifier = Modifier.padding(bottom = 16.dp))
+                            Label("Download the ebook to use Read Along.", modifier = Modifier.padding(bottom = 16.dp))
                             val step = book.step(online)
                             BookButton(step, { actions.onStep(book, step) })
                         }
@@ -342,7 +342,7 @@ fun BookScreen(
                 if (info.onSeparate != null) TaskRow(ShelfTask("Separate editions", open = { separation = info.onSeparate }))
             }
             BookPanel.RECORDINGS -> RecordingList(info.alternatives, editions)
-            BookPanel.ANALYSIS -> if (job != null) RemotePanel(book, info, job, download, online, actions, audioActions, close) else PageSheet("Read-along analysis", close) {
+            BookPanel.ANALYSIS -> if (job != null) RemotePanel(book, info, job, download, online, actions, audioActions, close) else PageSheet("Read Along analysis", close) {
                 Label("This job is no longer available.", Type.quiet)
             }
         }
@@ -416,7 +416,7 @@ internal fun launchAlong(
         return ui.onPrepareAlong.invoke(book.bookId, prepare.request)
     if (info.conflict != null || info.ready != true || !info.canListen || info.places == null ||
         info.places == Places.APART || ui.onReadAlong == null) return setup()
-    // Tapping Read along chooses both formats for this session, even with Ask me.
+    // Tapping Read Along chooses both formats for this session, even with Ask me.
     // A choice of starting place still belongs to the reader.
     if (diverged(book, info) || !info.startAtCurrent) ask()
     else ui.onReadAlong.invoke(book.bookId, AlongStart.CURRENT)
@@ -426,9 +426,9 @@ internal fun launchAlong(
 internal fun AlongSheet(book: LibraryBook, info: EditionUi, dismiss: () -> Unit) {
     val ui = LocalShelfUi.current
     val play = ui.onReadAlong
-    PageSheet("Read along", dismiss) {
+    PageSheet("Read Along", dismiss) {
         if (info.conflict != null) TaskRow(info.conflict)
-        else if (info.places == null || info.places == Places.APART || info.ready != true || !info.canListen || play == null) Label("Read along is unavailable.")
+        else if (info.places == null || info.places == Places.APART || info.ready != true || !info.canListen || play == null) Label("Read Along is unavailable.")
         else {
             Label("Reading and listening will advance together during this session.", modifier = Modifier.padding(bottom = 16.dp))
             Label(positions(book, info.tied == true), Type.quiet, Modifier.padding(bottom = 12.dp))
@@ -454,7 +454,7 @@ private fun RemotePanel(
             Label("This changes the shared analysis on Pagehound for everyone using these editions.", modifier = Modifier.padding(bottom = 16.dp))
             SrButton(pending.label, { confirm = null; pending.run() })
         }
-    } else PageSheet("Read-along analysis", close) {
+    } else PageSheet("Read Along analysis", close) {
         Row(Modifier.fillMaxWidth().padding(vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
             EditionsArt(book, 106.dp)
             Column(Modifier.weight(1f).padding(start = 16.dp)) {
@@ -466,12 +466,12 @@ private fun RemotePanel(
         Column(Modifier.padding(bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             when {
                 job.required == RequiredDownload.AUDIOBOOK && info.audioDownload && voice != null && !voice.here && !voice.local -> {
-                    Label("Read along can stream the audiobook. Download it for offline use.", Type.strong)
+                    Label("Read Along can stream the audiobook. Download it for offline use.", Type.strong)
                     if (voice.onItsWay || voice.failed) DownloadPanel(voice, download, online, audioActions)
-                    else SrButton("Get audiobook", { audioActions.onGet(voice.itemId) }, primary = true)
+                    else SrButton("Get audiobook", { audioActions.onGet(voice.itemId) }, primary = true, glyph = Glyph.DOWNLOAD)
                 }
                 job.required == RequiredDownload.EBOOK && info.ebookDownload && book.hasText && !book.downloaded -> {
-                    Label("Read along gets the ebook automatically when you start.", Type.strong)
+                    Label("Read Along gets the ebook automatically when you start.", Type.strong)
                     val step = book.step(online)
                     BookButton(step, { actions.onStep(book, step) })
                 }
@@ -599,8 +599,8 @@ private fun FormatActions(book: LibraryBook, online: Boolean, read: () -> Unit, 
         val button = Modifier.weight(1f).fillMaxHeight()
         if (text) when (step) {
             BookStep.READ, BookStep.CONTINUE -> SrButton("Read", read, button, primary = !lastAudio, margin = 8.dp, glyph = Glyph.BOOK)
-            BookStep.GET -> SrButton("Get book", read, button, primary = !lastAudio, margin = 8.dp)
-            BookStep.TRY_AGAIN -> SrButton("Try again", read, button, primary = !lastAudio, margin = 8.dp)
+            BookStep.GET -> SrButton("Get book", read, button, primary = !lastAudio, margin = 8.dp, glyph = Glyph.DOWNLOAD)
+            BookStep.TRY_AGAIN -> SrButton("Try again", read, button, primary = !lastAudio, margin = 8.dp, glyph = Glyph.DOWNLOAD)
             else -> SrButton(if (step == BookStep.DOWNLOADING) "Downloading" else "Waiting for Wi-Fi", {}, button, enabled = false, margin = 8.dp)
         }
         if (audio != null) ListenButton(audio.step(online), listen, button, primary = lastAudio, margin = 8.dp)

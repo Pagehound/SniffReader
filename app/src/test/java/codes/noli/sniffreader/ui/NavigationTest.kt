@@ -140,7 +140,7 @@ class NavigationTest {
                 }
             }
         }
-        mode("Read along")
+        mode("Read Along")
         // Edition readiness arrives before the independently observed recording. A different
         // proven recording must not consume the tap either.
         shows("Checking narration timings…")
@@ -152,7 +152,7 @@ class NavigationTest {
         rule.waitForIdle()
         assertEquals(listOf("prepare", "2 CURRENT confirmed"), calls)
         assertEquals(false, book.value.audio!!.here)
-        mode("Read along")
+        mode("Read Along")
         assertEquals(listOf("prepare", "2 CURRENT confirmed", "2 CURRENT confirmed"), calls)
     }
 
@@ -167,7 +167,7 @@ class NavigationTest {
             val shelf = ShelfUi(edition = { info }, onReadAlong = { _, start -> calls += start.name })
             SrTheme { AlongHost(shelf, { book }, "book") { BookScreen(book, online.value, BookActions()) } }
         }
-        mode("Read along")
+        mode("Read Along")
         rule.onNodeWithText("Try again").assertIsNotEnabled()
         rule.runOnIdle { online.value = true }
         tap("Try again")
@@ -186,10 +186,10 @@ class NavigationTest {
             val shelf = ShelfUi(edition = { info }, onReadAlong = { _, _ -> calls += "opened" })
             SrTheme { AlongHost(shelf, { book }, "book") { BookScreen(book, true, BookActions()) } }
         }
-        mode("Read along")
+        mode("Read Along")
         shows("Checking narration timings…")
         back()
-        mode("Read along")
+        mode("Read Along")
         rule.runOnIdle { target.value = AlongRequest(pair("second"), "login", 1, Places.TOGETHER, "ph:-22") }
         gone("Checking narration timings…")
         assertEquals(listOf("cancel", "cancel"), calls)
@@ -205,15 +205,15 @@ class NavigationTest {
                     onListen = { calls += "listen" })) }
             }
         }
-        for (name in listOf("Read", "Listen", "Read along")) { gone(name); mode(name) }
+        for (name in listOf("Read", "Listen", "Read Along")) { gone(name); mode(name) }
         assertEquals(listOf("READ", "listen", "2 CURRENT"), calls)
         info.value = info.value.copy(places = Places.ASK)
-        mode("Read along"); gone("Start")
+        mode("Read Along"); gone("Start")
         assertEquals(listOf("READ", "listen", "2 CURRENT", "2 CURRENT"), calls)
         info.value = info.value.copy(places = Places.APART)
-        mode("Read along"); shows("Keep apart"); back()
+        mode("Read Along"); shows("Keep apart"); back()
         info.value = info.value.copy(places = Places.TOGETHER, conflict = ShelfTask("Choose a place") { calls += "review" })
-        mode("Read along"); tap("Choose a place")
+        mode("Read Along"); tap("Choose a place")
         assertEquals(listOf("READ", "listen", "2 CURRENT", "2 CURRENT", "review"), calls)
     }
 
@@ -228,10 +228,10 @@ class NavigationTest {
                 SrTheme { LeadBook(book, true, {}, {}, {}) }
             }
         }
-        mode("Read along")
+        mode("Read Along")
         assertEquals(listOf("CURRENT"), calls)
         info.value = info.value.copy(tied = false, startAtCurrent = false)
-        mode("Read along")
+        mode("Read Along")
         assertEquals(listOf("CURRENT", "choose"), calls)
     }
 
@@ -246,11 +246,11 @@ class NavigationTest {
                 SrTheme { BookScreen(book, true, BookActions()) }
             }
         }
-        mode("Read along")
+        mode("Read Along")
         shows("Start from the page"); shows("Start from the audio"); gone("Start")
         back()
         assertEquals(emptyList<String>(), calls)
-        mode("Read along"); tap("Start from the audio")
+        mode("Read Along"); tap("Start from the audio")
         assertEquals(listOf("AUDIO"), calls)
     }
 
@@ -268,9 +268,9 @@ class NavigationTest {
             }
         }
         rule.onNodeWithContentDescription("Listen").assertIsSelected()
-        mode("Read"); mode("Read along")
+        mode("Read"); mode("Read Along")
         info.value = info.value.copy(ready = false, remote = RemoteAnalysisUi("Analyzing", 42))
-        mode("Read along"); shows("Analyzing · 42%"); back()
+        mode("Read Along"); shows("Analyzing · 42%"); back()
         rule.onNodeWithContentDescription("Play").assertExists()
         assertEquals(listOf("read 1", "1 CURRENT matched"), calls)
     }
@@ -291,7 +291,7 @@ class NavigationTest {
                 }
             }
         }
-        mode("Read along")
+        mode("Read Along")
         tap("Get audiobook")
         rule.runOnIdle { recording.value = recording.value.copy(onItsWay = true) }
         shows("42%"); gone("Get audiobook"); tap("Cancel download")
@@ -310,7 +310,7 @@ class NavigationTest {
                 SrTheme { BookScreen(joined, true, BookActions(onStep = { b, step -> calls += "${b.bookId} $step" })) }
             }
         }
-        mode("Read along")
+        mode("Read Along")
         tap("Get book")
         assertEquals(listOf("2 GET"), calls)
     }
@@ -371,7 +371,7 @@ class NavigationTest {
 
     @Test fun confirmationCannotCancelAReplacementOrAnotherRevision() {
         val target = sharedBook()
-        rule.onNodeWithText("Read-along analysis").performClick()
+        rule.onNodeWithText("Read Along analysis").performClick()
         for (next in listOf(pair("two"), pair("two", 2), pair("two", 2, 2))) {
             rule.onNodeWithText("Cancel").performClick()
             rule.onNodeWithText("Cancel?").assertExists()
@@ -876,7 +876,7 @@ class NavigationTest {
         tap("Stop using audio folder"); tap("Keep folder")
         tap("Listening"); tap("15 s")
         assertEquals(initial.copy(listening = initial.listening.copy(skip = 15)), saved.value)
-        tap("Read along"); tap("Gentle")
+        tap("Read Along"); tap("Gentle")
         assertEquals(initial.copy(listening = initial.listening.copy(skip = 15, analyzeOnBattery = true)), saved.value)
         restore.emulateSavedInstanceStateRestore()
         shows("Mark the paragraph")

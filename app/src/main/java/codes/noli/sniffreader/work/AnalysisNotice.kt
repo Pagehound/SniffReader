@@ -60,7 +60,7 @@ class AnalysisNotice(private val context: Context) {
         if (!manager.areNotificationsEnabled()) return
         val a = run.analysis
         val checking = a.stage == AnalysisStage.CHECKING
-        val channel = NotificationChannel(CHANNEL, "Read-along analysis", NotificationManager.IMPORTANCE_LOW).apply {
+        val channel = NotificationChannel(CHANNEL, "Read Along analysis", NotificationManager.IMPORTANCE_LOW).apply {
             setSound(null, null)
             setShowBadge(false)
         }
@@ -70,7 +70,7 @@ class AnalysisNotice(private val context: Context) {
         val note = Notification.Builder(context, CHANNEL)
             .setSmallIcon(R.mipmap.ic_launcher_monochrome)
             .setContentTitle(run.title)
-            .setContentText(if (checking) "Checking the ebook and audiobook" else "Analyzing for read-along  ${a.percent}%")
+            .setContentText(if (checking) "Checking the ebook and audiobook" else "Analyzing for Read Along  ${a.percent}%")
             .setContentIntent(open)
             .setCategory(Notification.CATEGORY_PROGRESS)
             .setVisibility(Notification.VISIBILITY_PRIVATE)

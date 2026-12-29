@@ -1,6 +1,7 @@
 package codes.noli.sniffreader.ui
 
 import android.os.SystemClock
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -57,6 +58,7 @@ import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.layout.layoutId
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -71,6 +73,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import codes.noli.sniffreader.R
 import codes.noli.sniffreader.domain.AudioChapter
 import codes.noli.sniffreader.domain.BookStep
 import codes.noli.sniffreader.domain.LibraryBook
@@ -123,7 +126,15 @@ private fun ActionButton(
 }
 
 enum class ReadingMode(val title: String, val icon: Glyph) {
-    READ("Read", Glyph.BOOK), LISTEN("Listen", Glyph.HEADPHONES), ALONG("Read along", Glyph.BOTH),
+    READ("Read", Glyph.BOOK), LISTEN("Listen", Glyph.HEADPHONES), ALONG("Read Along", Glyph.BOTH),
+}
+
+/** Reserve room for the widest selected label so changing tabs never shifts the row. */
+@Composable
+internal fun labelsFit(space: Dp, names: List<String>): Boolean {
+    val measurer = rememberTextMeasurer()
+    val pixels = with(LocalDensity.current) { space.toPx() }
+    return names.all { measurer.measure(it, Type.strong, softWrap = false).size.width <= pixels }
 }
 
 /** Same order on the shelf, the page and the player. Only a live view is selected. */
@@ -133,24 +144,31 @@ internal fun ModeBar(
     modifier: Modifier = Modifier, inBook: Boolean = false,
     ebook: EbookStatus = EbookStatus.READY, canListen: Boolean = true,
 ) = Column(modifier.fillMaxWidth()) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        for (mode in ReadingMode.entries) {
-            val enabled = when (mode) {
-                ReadingMode.READ -> ebook.enabled
-                ReadingMode.LISTEN -> canListen
-                ReadingMode.ALONG -> true
-            }
-            val action = when (mode) {
-                ReadingMode.READ -> read
-                ReadingMode.LISTEN -> listen
-                ReadingMode.ALONG -> along
-            }
-            ActionButton(action, Modifier.weight(1f).semantics {
-                contentDescription = mode.title
-                if (mode == ReadingMode.READ && ebook.line != null) stateDescription = ebook.line
-                if (inBook) selected = mode == primary
-            }, mode == primary, enabled, 6.dp, RoundedCornerShape(16.dp)) { ink ->
-                GlyphMark(mode.icon, 36.dp, ink)
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        // Two gaps, three equally sized controls. Leave breathing room on either side.
+        val showNames = labelsFit((maxWidth - 24.dp) / 3 - 68.dp, ReadingMode.entries.map { it.title })
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            for (mode in ReadingMode.entries) {
+                val enabled = when (mode) {
+                    ReadingMode.READ -> ebook.enabled
+                    ReadingMode.LISTEN -> canListen
+                    ReadingMode.ALONG -> true
+                }
+                val action = when (mode) {
+                    ReadingMode.READ -> read
+                    ReadingMode.LISTEN -> listen
+                    ReadingMode.ALONG -> along
+                }
+                ActionButton(action, Modifier.weight(1f).semantics {
+                    contentDescription = mode.title
+                    if (mode == ReadingMode.READ && ebook.line != null) stateDescription = ebook.line
+                    if (inBook) selected = mode == primary
+                }, mode == primary, enabled, 6.dp, RoundedCornerShape(16.dp)) { ink ->
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clearAndSetSemantics {}) {
+                        GlyphMark(mode.icon, 36.dp, ink)
+                        if (showNames) Label(mode.title, Type.strong.copy(color = ink), Modifier.padding(start = 8.dp), lines = 1)
+                    }
+                }
             }
         }
     }
@@ -176,37 +194,30 @@ fun BookButton(step: BookStep, onClick: () -> Unit, modifier: Modifier = Modifie
         BookStep.DOWNLOADING -> "Downloading"
         BookStep.TRY_AGAIN -> "Try again"
     }
-    SrButton(text, onClick, modifier, primary = true, enabled = step != BookStep.WAITING_FOR_WIFI && step != BookStep.DOWNLOADING)
+    val icon = when (step) {
+        BookStep.READ, BookStep.CONTINUE -> Glyph.BOOK
+        BookStep.GET, BookStep.TRY_AGAIN -> Glyph.DOWNLOAD
+        else -> null
+    }
+    SrButton(text, onClick, modifier, primary = true, glyph = icon,
+        enabled = step != BookStep.WAITING_FOR_WIFI && step != BookStep.DOWNLOADING)
 }
 
-/** Icons are drawn as 3 dp strokes, which stay crisp at 300 ppi. */
-enum class Glyph(val draw: DrawScope.(Stroke) -> Unit) {
+/** Navigation and reading vectors match Pagehound Mobile. Other e-ink marks use 3 dp strokes. */
+enum class Glyph(val draw: DrawScope.(Stroke) -> Unit = {}, val vector: Int? = null) {
     BACK({ s -> line(s, .62f to .2f, .32f to .5f, .62f to .8f) }),
     FORWARD({ s -> line(s, .38f to .2f, .68f to .5f, .38f to .8f) }),
-    DOWNLOAD({ s -> line(s, .5f to .14f, .5f to .64f); line(s, .28f to .44f, .5f to .66f, .72f to .44f); line(s, .22f to .86f, .78f to .86f) }),
+    DOWNLOAD(vector = R.drawable.downloads),
     MINUS({ s -> line(s, .2f to .5f, .8f to .5f) }),
     PLUS({ s -> line(s, .2f to .5f, .8f to .5f); line(s, .5f to .2f, .5f to .8f) }),
     CLOSE({ s -> line(s, .24f to .24f, .76f to .76f); line(s, .76f to .24f, .24f to .76f) }),
     DOWN({ s -> line(s, .22f to .38f, .5f to .66f, .78f to .38f) }),
     SEARCH({ s -> drawCircle(Ink.Black, size.minDimension * .29f, Offset(size.width * .43f, size.height * .43f), style = s); line(s, .65f to .65f, .86f to .86f) }),
     UP({ s -> line(s, .22f to .64f, .5f to .36f, .78f to .64f) }),
-    HOME({ s ->
-        line(s, .08f to .47f, .5f to .12f, .92f to .47f)
-        line(s, .2f to .4f, .2f to .87f, .4f to .87f, .4f to .62f, .6f to .62f, .6f to .87f, .8f to .87f, .8f to .4f)
-    }),
-    LIBRARY({ s ->
-        for (x in listOf(.14f, .32f, .5f)) line(s, x to .17f, x to .84f)
-        line(s, .66f to .21f, .88f to .82f)
-    }),
-    COLLECTIONS({ s ->
-        line(s, .08f to .32f, .5f to .1f, .92f to .32f, .5f to .54f, .08f to .32f)
-        for (y in listOf(.5f, .68f)) line(s, .08f to y, .5f to y+.22f, .92f to y)
-    }),
-    ACTIVITY({ s ->
-        drawArc(Ink.Black, 0f, 270f, false, Offset(size.width*.12f, size.height*.12f), size*.76f, style=s)
-        line(s, .5f to .12f, .5f to .5f, .88f to .5f)
-        line(s, .68f to .1f, .68f to .32f, .9f to .32f)
-    }),
+    HOME(vector = R.drawable.house),
+    LIBRARY(vector = R.drawable.books),
+    COLLECTIONS(vector = R.drawable.shelves),
+    ACTIVITY(vector = R.drawable.pulse),
     BOOKMARK({ s -> line(s, .22f to .12f, .78f to .12f, .78f to .9f, .5f to .7f, .22f to .9f, .22f to .12f) }),
     MORE({ for (x in listOf(.2f, .5f, .8f)) drawCircle(Ink.Black, size.minDimension * .076f, Offset(size.width * x, size.height * .5f)) }),
     MOON({ s ->
@@ -217,19 +228,9 @@ enum class Glyph(val draw: DrawScope.(Stroke) -> Unit) {
         }
         drawPath(moon, Ink.Black, style=s)
     }),
-    HEADPHONES({ s ->
-        drawArc(Ink.Black, 180f, 180f, false, Offset(size.width * .14f, size.height * .14f), Size(size.width * .72f, size.height * .8f), style = s)
-        line(s, .14f to .54f, .14f to .66f); line(s, .86f to .54f, .86f to .66f)
-        for (x in listOf(.1f, .7f)) drawRoundRect(Ink.Black, Offset(size.width * x, size.height * .58f), Size(size.width * .2f, size.height * .32f), CornerRadius(size.width * .07f))
-    }),
-    BOOK({ s -> book(s, 0f, 0f, 1f) }),
-    /** The open book, wearing the headphones. */
-    BOTH({ s ->
-        book(s, .2f, .32f, .6f)
-        drawArc(Ink.Black, 180f, 180f, false, Offset(size.width * .12f, size.height * .1f), Size(size.width * .76f, size.height * .8f), style = s)
-        line(s, .12f to .5f, .12f to .62f); line(s, .88f to .5f, .88f to .62f)
-        for (x in listOf(.05f, .82f)) drawRoundRect(Ink.Black, Offset(size.width * x, size.height * .57f), Size(size.width * .13f, size.height * .27f), CornerRadius(size.width * .05f))
-    }),
+    HEADPHONES(vector = R.drawable.headphones),
+    BOOK(vector = R.drawable.read_book),
+    BOTH(vector = R.drawable.narration),
     PAUSE({ for (x in listOf(.28f, .58f)) drawRoundRect(Ink.Black, Offset(size.width * x, size.height * .16f), Size(size.width * .14f, size.height * .68f), CornerRadius(size.width * .04f)) }),
     PLAY({ s ->
         val p = Path().apply { moveTo(size.width * .3f, size.height * .18f); lineTo(size.width * .8f, size.height * .5f); lineTo(size.width * .3f, size.height * .82f); close() }
@@ -254,17 +255,6 @@ private fun DrawScope.filterLines(s: Stroke) {
     line(s, .39f to .77f, .61f to .77f)
 }
 
-/** An open book, [w] wide, from [x] and [y]. */
-private fun DrawScope.book(stroke: Stroke, x: Float, y: Float, w: Float) {
-    fun at(px: Float, py: Float) = Offset(size.width * (x + px * w), size.height * (y + py * w))
-    fun page(out: Float) = Path().apply {
-        val a = at(.5f, .27f); val b = at(out, .18f); val c = at(out, .75f); val d = at(.5f, .84f)
-        val m = (.5f + out) / 2
-        moveTo(a.x, a.y); at(m, .16f).let { quadraticTo(it.x, it.y, b.x, b.y) }; lineTo(c.x, c.y); at(m, .73f).let { quadraticTo(it.x, it.y, d.x, d.y) }; close()
-    }
-    drawPath(page(.12f), Ink.Black, style = stroke); drawPath(page(.88f), Ink.Black, style = stroke)
-}
-
 private fun DrawScope.line(stroke: Stroke, vararg points: Pair<Float, Float>, color: Color = Ink.Black) {
     val p = Path().apply {
         points.forEachIndexed { i, (x, y) -> if (i == 0) moveTo(x * size.width, y * size.height) else lineTo(x * size.width, y * size.height) }
@@ -282,10 +272,15 @@ fun GlyphButton(glyph: Glyph, description: String, onClick: () -> Unit, modifier
 }
 
 @Composable
-fun GlyphMark(glyph: Glyph, size: Dp, ink: Color = Ink.Black) = Box(
-    // The drawings are black. White ones are the same drawing, tinted.
-    Modifier.size(size).graphicsLayer { if (ink != Ink.Black) colorFilter = ColorFilter.tint(ink) }.drawBehind { glyph.draw(this, Stroke(3.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)) },
-)
+fun GlyphMark(glyph: Glyph, size: Dp, ink: Color = Ink.Black) {
+    if (glyph.vector != null) {
+        Image(painterResource(glyph.vector), null, Modifier.size(size), colorFilter = ColorFilter.tint(ink))
+    } else {
+        Box(Modifier.size(size).graphicsLayer {
+            if (ink != Ink.Black) colorFilter = ColorFilter.tint(ink)
+        }.drawBehind { glyph.draw(this, Stroke(3.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)) })
+    }
+}
 
 /** Black is read, the outline is what's left. */
 @Composable
@@ -376,15 +371,19 @@ private fun CoverPicture(path: String?, title: String, width: Dp, height: Dp, mo
         } else {
             Label(title, Type.tile, Modifier.padding(8.dp).clearAndSetSemantics {}, lines = if (height > width) 5 else 3, align = TextAlign.Center)
         }
+        // At large font scales a recent cover can be narrower than two normal badges.
+        val badge = minOf(34.dp, width / 2)
+        val inset = badge * (5f / 34f)
         @Composable fun Mark(glyph: Glyph, says: String, at: Alignment) =
-            Box(Modifier.align(at).size(34.dp).background(Ink.White).border(1.5.dp, Ink.Black).padding(5.dp).semantics { contentDescription = says }) { GlyphMark(glyph, 24.dp) }
+            Box(Modifier.align(at).size(badge).background(Ink.White).border(1.5.dp, Ink.Black)
+                .padding(inset).semantics { contentDescription = says }) { GlyphMark(glyph, badge - inset * 2) }
         if (heard) {
             if (height > width) Mark(Glyph.BOTH, "Ebook and audiobook", Alignment.BottomStart)
             else Mark(Glyph.HEADPHONES, "Audiobook", Alignment.BottomStart)
         }
         if (absent) Mark(Glyph.DOWNLOAD, "Not on this device", Alignment.BottomEnd)
         if (finished) {
-            Box(Modifier.align(Alignment.TopEnd).size(34.dp).background(Ink.Black).padding(5.dp)) {
+            Box(Modifier.align(Alignment.TopEnd).size(badge).background(Ink.Black).padding(inset)) {
                 Box(Modifier.fillMaxSize().drawBehind {
                     line(Stroke(3.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round), .14f to .54f, .4f to .8f, .88f to .22f, color = Ink.White)
                 })

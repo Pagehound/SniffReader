@@ -87,7 +87,7 @@ internal class PagehoundNotice(private val context: Context) {
         if (job == null) { manager.cancel(ID); return }
         if (Build.VERSION.SDK_INT >= 33 && context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
         if (!manager.areNotificationsEnabled()) return
-        manager.createNotificationChannel(NotificationChannel("analysis", "Read-along analysis", NotificationManager.IMPORTANCE_LOW).apply {
+        manager.createNotificationChannel(NotificationChannel("analysis", "Read Along analysis", NotificationManager.IMPORTANCE_LOW).apply {
             setSound(null, null)
             setShowBadge(false)
         })

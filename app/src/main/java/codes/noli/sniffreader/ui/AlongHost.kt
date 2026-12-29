@@ -83,7 +83,7 @@ private fun PrepareAlong(
         }
     }
     if (ask && ready) AlongSheet(book, info, close)
-    else PageSheet("Read along", close) {
+    else PageSheet("Read Along", close) {
         Label(book.title, Type.book, lines = 2)
         val message = when {
             !preparation.online && !ready -> if (book.audio?.here == true) "Connect to get the ebook and timings."

@@ -484,7 +484,7 @@ private class Editions(items: List<JsonObject>) {
             else -> ImportChoice.LATER
         }
         val detail = issue ?: when {
-            !exact -> "Verified text · original file needed for read-along"
+            !exact -> "Verified text · original file needed for Read Along"
             canImport -> "Verified copy · bring over the saved place"
             device != null && server != null -> "Same saved place"
             else -> "Verified copy"

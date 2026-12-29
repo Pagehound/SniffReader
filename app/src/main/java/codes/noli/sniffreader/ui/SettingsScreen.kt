@@ -42,7 +42,7 @@ data class SettingsInfo(val server: String, val username: String, val version: S
 )
 
 private enum class SettingsTab(val label: String) {
-    LIBRARY("Library"), READING("Reading"), LISTENING("Listening"), ALONG("Read along"), DEVICE("Device")
+    LIBRARY("Library"), READING("Reading"), LISTENING("Listening"), ALONG("Read Along"), DEVICE("Device")
 }
 
 @Composable
@@ -225,7 +225,7 @@ fun SettingsScreen(
                             Choice(listOf(false to "Off", true to "Gentle"), listening.analyzeOnBattery,
                                 { onChange(settings.copy(listening = listening.copy(analyzeOnBattery = it))) })
                         }
-                        if (hosted) Label("For paired Pagehound editions, open Read-along analysis on the book page.", Type.quiet)
+                        if (hosted) Label("For paired Pagehound editions, open Read Along analysis on the book page.", Type.quiet)
                     }
                     SettingsTab.DEVICE -> {
                         when {

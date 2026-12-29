@@ -22,7 +22,7 @@ import codes.noli.sniffreader.domain.AnalysisTarget
 
 /** The book's Audiobook row always leads to the controls, including while analysis is on hold. */
 internal fun Analysis.summary(): String = when (stage) {
-    AnalysisStage.AVAILABLE -> if (percent == 0) "Analyze for read-along" else "Analyzed $percent%"
+    AnalysisStage.AVAILABLE -> if (percent == 0) "Analyze for Read Along" else "Analyzed $percent%"
     AnalysisStage.CANCELED -> "Analysis canceled"
     AnalysisStage.QUEUED, AnalysisStage.BATTERY, AnalysisStage.OTHER_BOOK -> "Analysis queued" + if (percent > 0) " at $percent%" else ""
     AnalysisStage.CHECKING -> "Checking the match"
@@ -59,7 +59,7 @@ internal fun AnalysisPanel(a: Analysis, change: (AnalysisTarget, AnalysisAction)
         AnalysisStage.COMPLETE -> "Analysis complete"
     }
     Column(Modifier.fillMaxWidth().padding(top = 24.dp, bottom = 12.dp)) {
-        Label("Read-along analysis · This device", Type.section)
+        Label("Read Along analysis · This device", Type.section)
         val showProgress = (canCancel && a.stage != AnalysisStage.CHECKING) || a.percent in 1..99
         Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             Label(detail, modifier = Modifier.weight(1f))

@@ -295,19 +295,22 @@ private fun Masthead(activity: () -> Unit, actions: HomeActions) = Column(Modifi
 @Composable
 private fun DestinationBar(tab: HomeTab, browse: (HomeTab) -> Unit) = Column(Modifier.padding(horizontal = Dim.margin)) {
     Rule()
-    val compact = LocalConfiguration.current.screenWidthDp < 500 || LocalDensity.current.fontScale > 1.15f
-    Row(Modifier.fillMaxWidth()) {
-        for ((dest, glyph) in listOf(HomeTab.HOME to Glyph.HOME, HomeTab.BOOKS to Glyph.LIBRARY, HomeTab.COLLECTIONS to Glyph.COLLECTIONS)) {
-            val selected = if (dest == HomeTab.BOOKS) tab != HomeTab.HOME && tab != HomeTab.COLLECTIONS else dest == tab
-            val name = if (dest == HomeTab.BOOKS) "Library" else dest.title
-            Row(Modifier.weight(1f).heightIn(min = 68.dp).selectable(selected, role = Role.Tab) { browse(dest) }.drawBehind {
-                if (selected) drawRect(Ink.Black, Offset(size.width*.25f, 0f), Size(size.width*.5f, 5.dp.toPx()))
-            }.padding(vertical = 8.dp), Arrangement.Center, Alignment.CenterVertically) {
-                if (!compact) {
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val destinations = listOf(HomeTab.HOME to Glyph.HOME, HomeTab.BOOKS to Glyph.LIBRARY, HomeTab.COLLECTIONS to Glyph.COLLECTIONS)
+        val names = destinations.map { (dest, _) -> if (dest == HomeTab.BOOKS) "Library" else dest.title }
+        val showNames = labelsFit(maxWidth / destinations.size - 50.dp, names)
+        Row(Modifier.fillMaxWidth()) {
+            for ((index, item) in destinations.withIndex()) {
+                val (dest, glyph) = item
+                val name = names[index]
+                val selected = if (dest == HomeTab.BOOKS) tab != HomeTab.HOME && tab != HomeTab.COLLECTIONS else dest == tab
+                Row(Modifier.weight(1f).heightIn(min = 68.dp).selectable(selected, role = Role.Tab) { browse(dest) }
+                    .semantics { if (!showNames) contentDescription = name }.drawBehind {
+                        if (selected) drawRect(Ink.Black, Offset(size.width*.25f, 0f), Size(size.width*.5f, 5.dp.toPx()))
+                    }.padding(vertical = 8.dp), Arrangement.Center, Alignment.CenterVertically) {
                     GlyphMark(glyph, 26.dp)
-                    Spacer(Modifier.width(8.dp))
+                    if (showNames) Label(name, if (selected) Type.strong else Type.body, Modifier.padding(start = 8.dp), lines = 1)
                 }
-                Label(name, if (selected) Type.strong else Type.body, align = TextAlign.Center)
             }
         }
     }

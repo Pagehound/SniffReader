@@ -286,7 +286,7 @@ class ReaderViewModel(app: Application, private val saved: SavedStateHandle) : A
         val preview = session.value?.open?.listeningPage
         val locator = preview?.locatorJson ?: snapshot.locator
         request = null
-        entering = viewModelScope.launch(CoroutineExceptionHandler { _, e -> SrLog.w("reader", "read along unavailable", e) }) {
+        entering = viewModelScope.launch(CoroutineExceptionHandler { _, e -> SrLog.w("reader", "Read Along unavailable", e) }) {
             var started = false
             try {
                 val shown = reading.startPage(locator) ?: return@launch
@@ -339,7 +339,7 @@ class ReaderViewModel(app: Application, private val saved: SavedStateHandle) : A
             } finally {
                 if (!started) {
                     c.positions.endAlong()
-                    if (isActive) notice = "Read along is unavailable here. You can keep reading."
+                    if (isActive) notice = "Read Along is unavailable here. You can keep reading."
                 }
             }
         }

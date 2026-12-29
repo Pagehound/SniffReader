@@ -60,7 +60,7 @@ class ReaderMenuTest {
         rule.setContent {
             SrTheme { ReaderBottomBar(ReadingPlace("Chapter one", .2), true, true, actions, ReadingMode.ALONG) }
         }
-        for (name in listOf("Read", "Listen", "Read along")) {
+        for (name in listOf("Read", "Listen", "Read Along")) {
             rule.onNodeWithText(name).assertDoesNotExist()
             rule.onNodeWithContentDescription(name).assertIsDisplayed().performClick()
         }

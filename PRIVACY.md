@@ -8,7 +8,7 @@ Sniff Reader is an Android app for reading ebooks, listening to audiobooks and f
 
 Sniff Reader stores settings, a library index, downloaded books and audio, saved places, bookmarks, ratings and changes waiting to sync. It reads the folders you choose, including folders on SD cards. Your original files stay in those folders.
 
-For local read-along, the app compares recorded narration with the ebook text on your device. It saves timing information to follow the narrator. It does not use your microphone or upload your folder files for analysis.
+For local Read Along, the app compares recorded narration with the ebook text on your device. It saves timing information to follow the narrator. It does not use your microphone or upload your folder files for analysis.
 
 Playback and analysis notifications may show the book title and progress. You can control notification visibility in Android. Sniff Reader keeps a diagnostic log on your device. You decide whether to export and share it.
 
@@ -16,9 +16,9 @@ Playback and analysis notifications may show the book title and progress. You ca
 
 When you sign in, Sniff Reader sends your username and password over HTTPS to the server you choose. It stores an encrypted session token on your device so you can stay signed in. The server operator controls access to your library and the data kept there.
 
-The app requests the catalog, artwork, ebooks and audio from that server. It syncs saved places, reading and listening activity, bookmarks and their notes, ratings, the names of your personal collections and which books they contain. It also syncs read-along preferences and changes to shared library information. Saved places and bookmarks can include a short excerpt to identify the passage across devices. Changes made offline can sync when you reconnect.
+The app requests the catalog, artwork, ebooks and audio from that server. It syncs saved places, reading and listening activity, bookmarks and their notes, ratings, the names of your personal collections and which books they contain. It also syncs Read Along preferences and changes to shared library information. Saved places and bookmarks can include a short excerpt to identify the passage across devices. Changes made offline can sync when you reconnect.
 
-For hosted read-along, Pagehound analyzes the copies on your server. Sniff Reader requests analysis status and timing information and can cache the results for offline use.
+For hosted Read Along, Pagehound analyzes the copies on your server. Sniff Reader requests analysis status and timing information and can cache the results for offline use.
 
 If you upgrade from an earlier library connection, Sniff Reader can compare older downloads and saved places with the Pagehound library. You can review the destination and choose what to transfer.
 

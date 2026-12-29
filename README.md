@@ -16,7 +16,7 @@ Choose a folder of EPUBs on your device or SD card. Add an audiobook folder in S
 
 For a shared library, sign in to [Pagehound Server](https://github.com/Pagehound/PagehoundServer) with its HTTPS address and your account. EPUBs download automatically by default. Audiobooks stream unless you choose **Get audiobook** or change the download settings.
 
-Open a paired book and choose the book, headphones or combined icon to read, listen or read along. When timing data is available, you can switch formats at the same passage. To follow along offline, download both editions and let the app save the timing data.
+Open a paired book and choose **Read** (open book), **Listen** (headphones) or **Read Along** (headphones over a book). When timing data is available, you can switch formats at the same passage. To use Read Along offline, download both editions and let the app save the timing data.
 
 [Privacy policy](PRIVACY.md)
 

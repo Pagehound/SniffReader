@@ -179,7 +179,7 @@ class ShelfBridgeTest {
         assertEquals("Downloads unavailable", withheld.status)
         assertTrue(withheld.actions.isEmpty())
         assertEquals("Ready on Pagehound", analysis("complete").status)
-        assertEquals("Ready for read-along", analysis("complete", ready = true).status)
+        assertEquals("Ready for Read Along", analysis("complete", ready = true).status)
         assertEquals("Request pending", analysis("complete", "again", analyze = false, map = null).status)
     }
 
@@ -209,7 +209,7 @@ class ShelfBridgeTest {
         assertEquals(null, analysis("running", audioHere = false).required)
         assertEquals(null, analysis("ready", audioHere = false, pending = "again").required)
         assertEquals("Ready on Pagehound", analysis("ready").status)
-        assertEquals("Ready for read-along", analysis("ready", ready = true).status)
+        assertEquals("Ready for Read Along", analysis("ready", ready = true).status)
     }
 
     @Test fun `both places require a choice unless tied and gaps cannot be selected`() {

@@ -24,6 +24,7 @@ import androidx.compose.ui.test.junit4.ComposeTestRule
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.hasText
@@ -212,6 +213,13 @@ abstract class Screens(private val folder: String, private val textSize: Float) 
     /** Every tap target on Home that is only text must still be 56 dp wide. */
     @Test fun textTargetsAreWideEnough() {
         home("home-books-title", library(b = tagged), HomeTab.BOOKS, BookSort.TITLE)
+        for (name in listOf("Home", "Library", "Collections")) {
+            val tab = if (folder.isEmpty()) rule.onNode(hasText(name) and isSelectable())
+            else rule.onNodeWithContentDescription(name)
+            tab.assertIsDisplayed().assertWidthIsAtLeast(56.dp).assertHeightIsAtLeast(56.dp)
+            if (name == "Library") tab.assertIsSelected()
+            if (folder.isNotEmpty()) rule.onNode(hasText(name) and isSelectable()).assertDoesNotExist()
+        }
         val filter = rule.onNodeWithContentDescription("Filters").fetchSemanticsNode().boundsInRoot
         for (tab in listOf("Series", "Authors", "Genres", "Books")) {
             val bounds = rule.onNode(hasText(tab) and isSelectable()).assertWidthIsAtLeast(56.dp)
@@ -363,9 +371,35 @@ abstract class Screens(private val folder: String, private val textSize: Float) 
     @Test fun homeAudio() {
         home("audio-home", library(b = heard))
         rule.onNodeWithText("Recently added").assertIsDisplayed()
-        for (mode in listOf("Read", "Listen", "Read along")) {
+        for (mode in listOf("Read", "Listen", "Read Along")) {
             rule.onNodeWithContentDescription(mode).assertIsDisplayed().assertWidthIsAtLeast(56.dp).assertHeightIsAtLeast(56.dp)
-            rule.onNodeWithText(mode).assertDoesNotExist()
+            val word = rule.onNodeWithText(mode, useUnmergedTree = true)
+            if (folder.isEmpty()) word.assertIsDisplayed() else word.assertDoesNotExist()
+        }
+    }
+    @Test fun homeAudioLargest() {
+        largest("audio-home-largest", "Slack Water") {
+            HomeScreen(library(b = heard), Settings(), HomeTab.HOME, Shelf.ALL, Where.ANYWHERE, HomeActions(), now)
+        }
+        val badges = listOf("Audiobook", "Not on this device").flatMap { name ->
+            rule.onAllNodesWithContentDescription(name, useUnmergedTree = true).fetchSemanticsNodes()
+        }
+        org.junit.Assert.assertTrue("Missing badges", badges.size >= 4)
+        badges.forEachIndexed { i, badge ->
+            for (other in badges.take(i)) org.junit.Assert.assertFalse(
+                "Overlapping badges", badge.boundsInRoot.overlaps(other.boundsInRoot)
+            )
+        }
+        // At 2× text, the Go 7 can still fit destination names but no longer fits the mode names.
+        for (name in listOf("Read", "Listen", "Read Along")) {
+            rule.onNodeWithContentDescription(name).assertIsDisplayed().assertWidthIsAtLeast(56.dp).assertHeightIsAtLeast(56.dp)
+            rule.onNodeWithText(name, useUnmergedTree = true).assertDoesNotExist()
+        }
+        for (name in listOf("Home", "Library", "Collections")) {
+            val tab = if (folder.isEmpty()) rule.onNode(hasText(name) and isSelectable())
+            else rule.onNodeWithContentDescription(name)
+            tab.assertIsDisplayed().assertWidthIsAtLeast(56.dp).assertHeightIsAtLeast(56.dp)
+            if (name == "Home") tab.assertIsSelected()
         }
     }
     @Test fun homeAudioHeard() = home("audio-home-heard", library(b = heard.map { if (it.title == "Slack Water") it.copy(audio = audio(14_500.0, latest = true, title = it.title)) else it }))
@@ -503,8 +537,8 @@ abstract class Screens(private val folder: String, private val textSize: Float) 
                 edition = { EditionUi(remote = job, ebookSource = "Pagehound", audioSource = "Pagehound") }
             )) { BookScreen(b, true, BookActions()) }
         }
-        findPage("Read-along analysis")
-        rule.onNodeWithText("Read-along analysis").performClick()
+        findPage("Read Along analysis")
+        rule.onNodeWithText("Read Along analysis").performClick()
         rule.waitForIdle()
         rule.onNodeWithText("Get audiobook").assertIsDisplayed()
         rule.captureScreen("src/test/screenshots/${folder}pagehound-get-audio.png")
@@ -534,8 +568,8 @@ abstract class Screens(private val folder: String, private val textSize: Float) 
         rule.onNodeWithText("Done").performClick()
         org.junit.Assert.assertEquals(listOf(3, null), writes)
         rule.onNodeWithText("Rate this book").assertIsDisplayed()
-        findPage("Read-along update")
-        rule.onNodeWithText("Read-along update").performClick()
+        findPage("Read Along update")
+        rule.onNodeWithText("Read Along update").performClick()
         rule.onNodeWithText("You can keep using the current match.").assertIsDisplayed()
         rule.captureScreen("src/test/screenshots/${folder}pagehound-job.png")
     }
@@ -631,7 +665,7 @@ abstract class Screens(private val folder: String, private val textSize: Float) 
         tab("Listening")
         rule.captureScreen("src/test/screenshots/${folder}audio-settings.png")
         findPage("Automatic downloads")
-        tab("Read along")
+        tab("Read Along")
         rule.captureScreen("src/test/screenshots/${folder}audio-settings-2.png")
         findPage("Analysis on battery")
         findPage("Gentle")
@@ -658,7 +692,7 @@ abstract class Screens(private val folder: String, private val textSize: Float) 
         tab("Listening")
         rule.captureScreen("src/test/screenshots/${folder}audio-settings-playing.png")
         findPage("Automatic downloads")
-        tab("Read along")
+        tab("Read Along")
         rule.captureScreen("src/test/screenshots/${folder}audio-settings-playing-2.png")
         findPage("Gentle")
     }

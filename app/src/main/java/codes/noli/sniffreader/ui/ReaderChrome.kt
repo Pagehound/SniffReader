@@ -256,7 +256,7 @@ fun ReaderProblem(title: String, trouble: Trouble?, onDownload: () -> Unit, onLi
             null -> "Go back to the library and open it again. Your place is kept."
         }, modifier = Modifier.padding(top = 12.dp))
         FlowRow(Modifier.padding(top = 28.dp), Arrangement.spacedBy(16.dp), Arrangement.spacedBy(12.dp)) {
-            if (trouble == Trouble.FILE) SrButton("Download again", onDownload, primary = true)
+            if (trouble == Trouble.FILE) SrButton("Download again", onDownload, primary = true, glyph = Glyph.DOWNLOAD)
             SrButton("Back to library", onLibrary)
         }
     }

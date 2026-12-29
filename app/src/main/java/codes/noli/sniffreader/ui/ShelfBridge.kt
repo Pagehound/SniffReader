@@ -208,7 +208,7 @@ internal fun remoteAnalysis(
         else -> when {
             state.isNotEmpty() && state !in completedJobs -> "Check analysis status"
             state.isEmpty() && item.str("mapId").isBlank() -> "No analysis yet"
-            ready -> "Ready for read-along"
+            ready -> "Ready for Read Along"
             !downloads -> "Downloads unavailable"
             missingMap -> "No compatible match"
             !audioHere -> "Ready to stream"
@@ -255,7 +255,7 @@ internal fun remoteAnalysis(
     }
     val saved = if (state == "failed") checkpoint?.str("progress")?.toIntOrNull() else null
     val percent = (saved ?: job?.str("progress")?.toIntOrNull())?.takeIf { state in activeJobs && it in 0..100 && !(state == "failed" && (reason == "mismatch" || it == 100)) }
-    val note = if (missingMap) "Pagehound finished analysis without read-along markers for these editions. You can still read and listen separately."
+    val note = if (missingMap) "Pagehound finished analysis without Read Along markers for these editions. You can still read and listen separately."
         else job?.str("note")?.trim()?.ifBlank { null }
     return RemoteAnalysisUi(waiting ?: status, percent, if (waiting == null) note else status, checked, actions, required)
 }
@@ -480,7 +480,7 @@ private class ShelfBridge(
             startAtPage = starts.page, startAtAudio = starts.audio, startAtCurrent = starts.current,
             alongStamp = if (starts.ready && book.shared && session != null)
                 NativePositions.alongStamp(session, text!!.data, audio!!.data, book.recording?.proofOf) else null,
-            conflict = conflict ?: if (waiting) ShelfTask("Follow preference pending", "Sync to start read-along") else null,
+            conflict = conflict ?: if (waiting) ShelfTask("Follow preference pending", "Sync to start Read Along") else null,
             remote = job, sharedPair = target,
             alternatives = if (selected) candidates else emptyList(),
             onSeparate = if (!separate) null else {{
