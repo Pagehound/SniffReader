@@ -694,7 +694,7 @@ private fun PlaceSummary(book: LibraryBook, textOnly: Boolean = false) {
             voice -> {
                 audio.chapter?.let { Label(shortChapter(it), Type.strong, lines = 1) }
                 val progress = now?.progress ?: audio.progress
-                BookWaveform(audio.itemId, progress, Modifier.padding(vertical = 6.dp).height(44.dp))
+                BookWaveform(audio.itemId, progress, 44.dp, Modifier.padding(vertical = 6.dp))
                 Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
                     Label(percent(progress), Type.strong)
                     Label("${AudioRules.duration(audio.seconds - (now?.shown ?: audio.at ?: 0.0))} left", Type.quiet)

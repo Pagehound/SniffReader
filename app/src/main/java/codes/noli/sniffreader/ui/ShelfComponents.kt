@@ -33,6 +33,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
+import codes.noli.sniffreader.domain.AudioChapter
 import codes.noli.sniffreader.domain.LibraryBook
 import codes.noli.sniffreader.domain.Shape
 import codes.noli.sniffreader.domain.Sound
@@ -51,18 +52,28 @@ import kotlin.math.sin
 
 /**
  * How loud a recording is from start to end, or an even line while nobody knows. Pagehound's web page and its other
- * apps draw the same 96 bars. [playhead]: a line at the exact place, for the player.
+ * apps draw the same 96 bars, [height] high. [playhead]: a line at the exact place, for the player.
  */
 @Composable
-internal fun BookWaveform(itemId: String, progress: Double, modifier: Modifier = Modifier, playhead: Boolean = false) = key(itemId) {
+internal fun BookWaveform(itemId: String, progress: Double, height: Dp, modifier: Modifier = Modifier, playhead: Boolean = false, marks: ChapterMarks? = null) = key(itemId) {
     val ui = LocalShelfUi.current
     val source = ui.waveforms
     val ref = ui.waveform(itemId)
     val shape by remember(source) { source.shapes.map { it[itemId] }.distinctUntilChanged() }
         .collectAsState(source.shapes.value[itemId])
     if (ref != null) LaunchedEffect(source, ref) { source.load(ref) }
-    SoundBars(shape?.takeIf { !ui.resolved || it.generation == ref?.generation }, progress, modifier, playhead)
+    SoundBars(shape?.takeIf { !ui.resolved || it.generation == ref?.generation }, progress, height, modifier, playhead, marks?.takeIf { it.starts.isNotEmpty() })
 }
+
+/** Where a recording's chapters begin. The same as long as they do, so a new second alone draws nothing. */
+@Immutable
+internal data class ChapterMarks(val starts: List<Double>, val seconds: Double)
+@Composable
+internal fun rememberMarks(chapters: List<AudioChapter>, seconds: Double) = remember(chapters, seconds) {
+    ChapterMarks(chapters.map { it.start }.filter { it > 0 }, seconds)
+}
+/** The dots have a strip of their own, clear of the tallest bar. */
+private val markStrip = 8.dp
 
 /** The recording behind [itemId], if it's Pagehound's. While the shelf is read again the last one stays. */
 @Composable
@@ -109,27 +120,31 @@ internal fun WaveformNote(itemId: String) {
 }
 
 @Composable
-private fun SoundBars(shape: Shape?, progress: Double, modifier: Modifier, playhead: Boolean) {
+private fun SoundBars(shape: Shape?, progress: Double, tall: Dp, modifier: Modifier, playhead: Boolean, marks: ChapterMarks?) {
     val fraction = progress.coerceIn(0.0, 1.0).toFloat()
     // Only what changes the picture. Without a playhead that's a whole bar.
     val played = (0 until Sound.BARS).count { it < fraction * Sound.BARS }
     val mark = fraction.takeIf { playhead }
-    Canvas(modifier.fillMaxWidth().semantics {
+    Canvas(modifier.fillMaxWidth().height(if (marks == null) tall else tall + markStrip).semantics {
         progressBarRangeInfo = ProgressBarRangeInfo(fraction, 0f..1f)
     }) {
+        val top = if (marks == null) 0f else markStrip.toPx()
+        val track = size.height - top
         val pitch = size.width / Sound.BARS
         val bar = pitch * .58f
         val least = maxOf(bar, 2.dp.toPx())
         for (i in 0 until Sound.BARS) {
-            val height = ((shape?.bars?.get(i) ?: 0f) * .92f * size.height).coerceAtLeast(least)
+            val height = ((shape?.bars?.get(i) ?: 0f) * .92f * track).coerceAtLeast(least)
             drawRoundRect(if (i < played) Ink.Black else Ink.Muted,
-                Offset((i + .5f) * pitch - bar / 2, (size.height - height) / 2), Size(bar, height), CornerRadius(bar / 2))
+                Offset((i + .5f) * pitch - bar / 2, top + (track - height) / 2), Size(bar, height), CornerRadius(bar / 2))
         }
         if (mark != null) {
             val line = 2.dp.toPx()
             val x = (size.width * mark).coerceIn(line / 2, size.width - line / 2)
-            drawRect(Ink.Black, Offset(x - line / 2, 0f), Size(line, size.height))
+            drawRect(Ink.Black, Offset(x - line / 2, top), Size(line, track))
         }
+        if (marks != null) for (x in Sound.marks(marks.starts, marks.seconds, size.width, 8.dp.toPx(), 3.dp.toPx()))
+            drawCircle(Ink.Gray, 1.5.dp.toPx(), Offset(x, 2.5.dp.toPx()))
     }
 }
 

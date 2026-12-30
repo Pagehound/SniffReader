@@ -28,6 +28,7 @@ import codes.noli.sniffreader.data.SyncLine
 import codes.noli.sniffreader.data.account.Account
 import codes.noli.sniffreader.data.account.Session
 import codes.noli.sniffreader.domain.Audio
+import codes.noli.sniffreader.domain.AudioChapter
 import codes.noli.sniffreader.domain.LibraryBook
 import codes.noli.sniffreader.domain.ReadStatus
 import codes.noli.sniffreader.domain.Shape
@@ -77,20 +78,21 @@ class WaveformTest {
     private fun show(content: @Composable () -> Unit) = rule.setContent {
         CompositionLocalProvider(LocalShelfUi provides ui) { SrTheme { Box(Modifier.testTag("page")) { content() } } }
     }
-    private fun showBars() = show { Box(Modifier.width(360.dp).height(64.dp)) { BookWaveform(item, .4, Modifier.height(64.dp)) } }
+    private fun showBars() = show { Box(Modifier.width(360.dp).height(64.dp)) { BookWaveform(item, .4, 64.dp) } }
 
     /** Fifteen minutes, so a bar is under ten seconds and only the minute can keep it still. */
     private val book = LibraryBook(bookId = 5, title = "Coast", sortTitle = "coast", authors = listOf("Lee"), hasText = false,
         audio = Audio(item, listOf("Chris"), 900.0, at = 100.0, status = ReadStatus.READING, latest = true, here = true),
         status = ReadStatus.READING, lastOpenedAt = 5)
-    private var playing by mutableStateOf(Playing(item, 5, "Coast", emptyList(), emptyList(), null, emptyList(), 900.0, at = 100.0, on = true))
+    private var playing by mutableStateOf(Playing(item, 5, "Coast", emptyList(), emptyList(), null, chapters(), 900.0, at = 100.0, on = true))
+    private fun chapters() = List(9) { AudioChapter(it * 100.0, "Part $it") }
     private var saved by mutableStateOf(book)
     /** The voice says where it is, and saves that. */
     private fun play(seconds: Int) {
         ShadowSystemClock.advanceBy(Duration.ofSeconds(seconds.toLong()))
         rule.runOnIdle { goTo(playing.at + seconds) }
     }
-    private fun goTo(at: Double) { playing = playing.copy(at = at); saved = book.copy(audio = book.audio!!.copy(at = at)) }
+    private fun goTo(at: Double) { playing = playing.copy(at = at, chapters = chapters()); saved = book.copy(audio = book.audio!!.copy(at = at)) }
 
     private fun onlyAMinuteOrASeekRedraws(surfaces: Int) {
         val first = draws()
@@ -167,7 +169,7 @@ class WaveformTest {
     @Test fun drawsNinetySixBarsAndThePlayheadOnlyInThePlayer() {
         var line by mutableStateOf(false)
         rule.setContent { CompositionLocalProvider(LocalShelfUi provides ui) {
-            Box(Modifier.width(384.dp).height(64.dp).testTag("page")) { BookWaveform(item, .5, Modifier.height(64.dp), line) }
+            Box(Modifier.width(384.dp).height(64.dp).testTag("page")) { BookWaveform(item, .5, 64.dp, playhead = line) }
         } }
         val card = picture()
         val middle = marks(card, card.height / 2)
@@ -176,5 +178,24 @@ class WaveformTest {
         assertTrue(marks(card, 0).isEmpty())
         rule.runOnIdle { line = true }
         assertEquals(listOf(Triple(card.width / 2 - 2, 4, 0)), marks(picture(), 0))
+    }
+
+    @Test fun chapterDotsHaveTheirOwnStripAboveTheSameBars() {
+        var dots by mutableStateOf<ChapterMarks?>(null)
+        rule.setContent { CompositionLocalProvider(LocalShelfUi provides ui) {
+            Box(Modifier.width(384.dp).testTag("page")) { BookWaveform(item, .5, 64.dp, playhead = true, marks = dots) }
+        } }
+        val plain = picture()
+        // One at 0, two closer than 8 dp to each other, one within 3 dp of the end.
+        rule.runOnIdle { dots = ChapterMarks(listOf(0.0, 96.0, 100.0, 192.0, 382.0), 384.0) }
+        val marked = picture()
+        assertEquals(plain.height + 16, marked.height)
+        assertEquals(listOf(189 to 6, 381 to 6), marks(marked, 5).map { it.first to it.second })
+        assertTrue(marks(marked, 12).isEmpty())
+        // The bars and the playhead are as they were, a strip lower.
+        assertTrue(plain.sameAs(Bitmap.createBitmap(marked, 0, 16, marked.width, plain.height)))
+        // A book that is one long chapter has no strip.
+        rule.runOnIdle { dots = ChapterMarks(emptyList(), 384.0) }
+        assertEquals(plain.height, picture().height)
     }
 }
