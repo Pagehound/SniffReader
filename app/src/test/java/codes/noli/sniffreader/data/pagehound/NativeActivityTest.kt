@@ -55,6 +55,7 @@ class NativeActivityTest {
     private val syncs = AtomicInteger()
     @Volatile private var reply: () -> MockResponse = { ok(1, 3, 2, "b") }
     @Volatile private var rights = """"analyze":true,"nativeManage":true"""
+    @Volatile private var manage: () -> Unit = {}
     @Volatile private var synced: Long? = null
     @Volatile private var sync: suspend () -> SyncResult = { SyncResult.OK }
     private lateinit var session: PagehoundSession
@@ -73,7 +74,7 @@ class NativeActivityTest {
                 "/v1/session" -> MockResponse(200, body = """{"username":"dev","userId":"u1","instance":"fixture","generation":1,"preview":true,"accessToken":"preview",$rights}""")
                 "/v1/activate" -> MockResponse(200, body = """{"username":"dev","userId":"u1","instance":"fixture","generation":1,"accessToken":"a","refreshToken":"r",$rights}""")
                 "/v1/activity" -> { asked.incrementAndGet(); reply() }
-                "/v1/manage" -> { sent += request.body!!.utf8(); if (sent.size == 1) MockResponse(200, body = """{"changed":true}""") else MockResponse(503) }
+                "/v1/manage" -> { sent += request.body!!.utf8(); manage(); if (sent.size == 1) MockResponse(200, body = """{"changed":true}""") else MockResponse(503) }
                 else -> MockResponse(204)
             }
         }
@@ -94,6 +95,7 @@ class NativeActivityTest {
             if (measured) put("waveform", "/v1/waveforms/$id")
         }.toString())
     })
+    private fun known() = activity.retry.value?.copy(attempt = 0)
     private fun hold(recording: String? = null) = scope.launch { activity.watch(recording) }
     private suspend fun until(what: String, done: () -> Boolean) = try { withTimeout(10_000) { while (!done()) delay(5) } }
         catch (e: kotlinx.coroutines.TimeoutCancellationException) { throw AssertionError("$what: ${asked.get()} asked, ${syncs.get()} syncs, ${activity.status.value}") }
@@ -279,7 +281,7 @@ class NativeActivityTest {
         screen.cancelAndJoin()
         val again = hold()
         for (i in 1..3) { activity.tryAgain("b"); activity.tryAgain(WaveformWork.ALL); delay(tick) }
-        assertEquals(WaveformRetry("b", busy = true, lost = true), activity.retry.value)
+        assertEquals(WaveformRetry("b", busy = true, lost = true), known())
         assertEquals(2, sent.size)
         go.countDown()
         until("answered") { activity.retry.value?.busy == false }
@@ -291,6 +293,28 @@ class NativeActivityTest {
         again.cancelAndJoin()
     }
 
+    @Test fun `a late answer to the last login leaves the next one's retry alone`() = runBlocking {
+        val first = java.util.concurrent.CountDownLatch(1); val second = java.util.concurrent.CountDownLatch(1)
+        manage = { (if (sent.size == 1) first else second).await(10, java.util.concurrent.TimeUnit.SECONDS) }
+        val screen = hold()
+        activity.tryAgain("b")
+        until("first") { sent.size == 1 }
+        client.signOut(session)
+        until("signed out") { activity.retry.value == null }
+        login()
+        until("another login") { activity.status.value != null }
+        activity.tryAgain("c")
+        until("second") { sent.size == 2 }
+        val mine = activity.retry.value
+        first.countDown()
+        delay(8 * tick)
+        assertEquals(mine, activity.retry.value)
+        assertEquals(WaveformRetry("c"), known())
+        second.countDown()
+        until("its own answer") { known() == WaveformRetry("c", busy = false, lost = true) }
+        screen.cancelAndJoin()
+    }
+
     @Test fun `trying again names one book or none and says if it did not arrive`() = runBlocking {
         reply = { ok(1, 3, 0) }
         val screen = hold()
@@ -299,9 +323,9 @@ class NativeActivityTest {
         val n = asked.get()
         activity.tryAgain("b")
         until("asks at once") { asked.get() > n }
-        until("done") { activity.retry.value == WaveformRetry("b", busy = false) }
+        until("done") { known() == WaveformRetry("b", busy = false) }
         activity.tryAgain(WaveformWork.ALL)
-        until("lost") { activity.retry.value == WaveformRetry("", busy = false, lost = true) }
+        until("lost") { known() == WaveformRetry("", busy = false, lost = true) }
         assertEquals(listOf("""{"area":"activity","action":"retry-waveforms","values":{"item":"b"}}""", """{"area":"activity","action":"retry-waveforms"}"""), sent)
         screen.cancelAndJoin()
         for (less in listOf(""""analyze":true""", """"nativeManage":true""")) {

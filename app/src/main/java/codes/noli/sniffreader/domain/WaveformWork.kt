@@ -21,8 +21,9 @@ data class WaveformStatus(
     val settled get() = waiting == 0 || resting && current == null
 }
 
-/** [busy] until the server has said how things are since. [lost]: there was no answer, though it may have arrived. */
-data class WaveformRetry(val recording: String, val busy: Boolean = true, val lost: Boolean = false)
+/** [busy] until the server has said how things are since. [lost]: there was no answer, though it may have arrived.
+ * [attempt] tells it from an earlier one, which may have been another login's. */
+data class WaveformRetry(val recording: String, val busy: Boolean = true, val lost: Boolean = false, val attempt: Int = 0)
 
 /** What's known of it, and who wants to know. */
 interface WaveformNews {

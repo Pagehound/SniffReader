@@ -35,6 +35,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import java.io.IOException
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * What Pagehound says about the waveforms it's drawing, asked for only while a screen in front wants to know. However
@@ -81,6 +82,7 @@ class NativeActivity(
     override val status: StateFlow<WaveformStatus?> = state
     override val retry = MutableStateFlow<WaveformRetry?>(null)
     private val holders = MutableStateFlow(emptySet<Holder>())
+    private val attempts = AtomicInteger()
     private val asked = Channel<Unit>(Channel.CONFLATED)
     /** Requests are numbered. The last one that began, and the last one that was answered. */
     private val began = MutableStateFlow(0)
@@ -118,10 +120,13 @@ class NativeActivity(
 
     override fun tryAgain(recording: String) {
         val before = retry.value
-        if (before?.busy == true || !retry.compareAndSet(before, WaveformRetry(recording))) return
+        val mine = attempts.incrementAndGet()
+        if (before?.busy == true || !retry.compareAndSet(before, WaveformRetry(recording, attempt = mine))) return
+        fun change(to: (WaveformRetry) -> WaveformRetry?) = retry.update { if (it?.attempt == mine) to(it) else it }
         scope.launch(Dispatchers.IO) {
-            // Another login has nothing to do with it any more.
-            val s = client.current()?.takeIf { it.canRetryWaveforms } ?: return@launch retry.update { null }
+            val s = client.current()?.takeIf { it.canRetryWaveforms } ?: return@launch change { null }
+            // She may have signed out and in again since she asked.
+            if (retry.value?.attempt != mine) return@launch
             val lost = try {
                 !client.request(s, "/v1/manage", buildJsonObject {
                     put("area", "activity")
@@ -132,11 +137,11 @@ class NativeActivity(
                 true
             }
             val last = began.value
-            retry.update { it?.copy(lost = lost) }
+            change { it.copy(lost = lost) }
             asked.trySend(Unit)
             // It may have arrived without an answer. Not again before a later request has said so.
-            combine(answered, retry) { number, now -> number > last || now == null }.first { it }
-            retry.update { it?.copy(busy = false) }
+            combine(answered, retry) { number, now -> number > last || now?.attempt != mine }.first { it }
+            change { it.copy(busy = false) }
         }
     }
 
