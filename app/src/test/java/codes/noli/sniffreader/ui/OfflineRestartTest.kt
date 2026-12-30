@@ -13,7 +13,6 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
-import androidx.compose.ui.test.onNodeWithText
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
@@ -56,7 +55,6 @@ import okhttp3.OkHttpClient
 import okhttp3.tls.HandshakeCertificates
 import okhttp3.tls.HeldCertificate
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -174,20 +172,22 @@ class OfflineRestartTest {
         for (title in titles) {
             val book = books.getValue(title)
             assertEquals(title != "Only shown", book.audio!!.here)
-            // The book she was in last is the one on Home.
-            rule.runOnIdle { audio = AudioState(); state = start.copy(library = start.library.copy(books = listOf(book))) }
             val even = title == "Never measured"
-            rule.waitUntil(title, 10_000) { runCatching { (heights().distinct().size > 5) != even }.getOrDefault(false) }
-            val home = heights()
             val playing = Playing(book.audio!!.itemId, book.bookId, title, book.authors, emptyList(), null, emptyList(), 500.0, at = 200.0)
-            rule.runOnIdle { audio = AudioState(playing, open = book.bookId) }
-            rule.waitForIdle()
-            rule.onNodeWithText("Library").assertExists()
-            val player = heights()
-            assertTrue("$title $player", (player.distinct().size > 5) != even)
+            fun shown(where: String, next: AudioState): List<Int> {
+                // The book she was in last is the one on Home.
+                rule.runOnIdle { audio = next; state = start.copy(library = start.library.copy(books = listOf(book)), now = state.now + 1) }
+                rule.waitUntil("$title: $where", 10_000) { runCatching { (heights().distinct().size > 5) != even }.getOrDefault(false) }
+                return heights()
+            }
+            // Whichever comes first has to read it from the disk.
+            val order = listOf("home" to AudioState(), "player" to AudioState(playing, open = book.bookId))
+            val (home, player) = (if (title == "Only shown") order.reversed() else order).associate { (where, next) -> where to shown(where, next) }
+                .let { it.getValue("home") to it.getValue("player") }
             // The same shape on both, except where the playhead stands. The card is 44 dp high and the player 48 on a phone.
             for (i in 0 until 96) if (i !in 37..39) assertEquals("$title, bar $i", home[i] / 88.0, player[i] / 96.0, .05)
         }
         app.scope.cancel()
+        app.db.close()
     }
 }
