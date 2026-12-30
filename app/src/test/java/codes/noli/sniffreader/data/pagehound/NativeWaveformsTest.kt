@@ -6,7 +6,9 @@ import codes.noli.sniffreader.data.PlainBox
 import codes.noli.sniffreader.data.account.Account
 import codes.noli.sniffreader.data.account.AccountStore
 import codes.noli.sniffreader.data.local.DownloadState
+import codes.noli.sniffreader.data.local.ListeningStateEntity
 import codes.noli.sniffreader.data.local.RecordingEntity
+import codes.noli.sniffreader.domain.ReadStatus
 import codes.noli.sniffreader.domain.Sound
 import codes.noli.sniffreader.domain.sharedLevels
 import kotlinx.coroutines.Dispatchers
@@ -221,6 +223,19 @@ class NativeWaveformsTest {
         val later = restarted()
         later.load(ref(online = false))
         assertNotNull(later.shapes.value["ph:$sound"])
+    }
+
+    @Test fun `a book in progress takes its own along too but one she only finished or never began does not`() = runBlocking {
+        h.audio.changeAudio(account.key, "ph:$sound", DownloadState.READY, DownloadState.ABSENT)
+        for ((status, count) in listOf(ReadStatus.NOT_STARTED to 0, ReadStatus.FINISHED to 0, ReadStatus.READING to 1)) {
+            h.audio.upsertState(ListeningStateEntity(account.key, "ph:$other", 30.0, status))
+            waves.keep()
+            assertEquals(count, asked.size)
+        }
+        assertTrue(file(other, second).isFile)
+        val later = restarted()
+        later.load(ref(other, online = false))
+        assertNotNull(later.shapes.value["ph:$other"])
     }
 
     @Test fun `a background copy fills in what a visible request missed`() = runBlocking {

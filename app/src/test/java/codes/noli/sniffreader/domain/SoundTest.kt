@@ -25,6 +25,12 @@ class SoundTest {
         assertEquals(61.1498, bars.sumOf { it.toDouble() }, .0005)
     }
 
+    /** The values Pagehound Mobile is tested with. */
+    @Test fun chapterMarksThatFit() {
+        assertEquals(listOf(10f, 20f, 90f), Sound.marks(listOf(0.0, 10.0, 12.0, 20.0, 90.0, 99.0), 100.0, 100f, 8f, 3f))
+        assertTrue(Sound.marks(listOf(1.0), 0.0, 100f, 8f, 3f).isEmpty())
+    }
+
     @Test fun quietSilentAndShort() {
         same(listOf(.9373, 1.0, .9686, .9373), Sound.bars(levels(150, 152, 151, 150), 4))
         same(listOf(.2, .2, 1.0, 1.0), Sound.bars(levels(90, 90, 180, 180), 4))

@@ -18,7 +18,7 @@ For a hosted library, sign in to [Pagehound Server](https://github.com/Pagehound
 
 Open a paired book and choose **Read** (open book), **Listen** (headphones) or **Read Along** (headphones over a book). When timing data is available, you can switch formats at the same passage. To use Read Along offline, download both editions and let the app save the timing data.
 
-The player, the mini-player and in-progress books show how loud the whole recording is, as measured by Pagehound Server 0.1.3 or later. Downloaded audiobooks keep their waveform offline. A folder audiobook, or one that hasn’t been measured yet, shows an even line. With a Pagehound Server that reports its progress, the player says why the line is even, and **Activity** shows how many waveforms are ready.
+The player, the mini-player and in-progress books show how loud the whole recording is, as measured by Pagehound Server 0.1.3 or later. Dots above the player’s waveform mark the chapters. Waveforms stay on the device for downloaded audiobooks, those in progress and any you’ve looked at, so they show offline. A folder audiobook, or one that hasn’t been measured yet, shows an even line. With a Pagehound Server that reports its progress, the player says why the line is even, and **Activity** shows how many waveforms are ready.
 
 Use **Mark finished** or **Mark unfinished** to change a book’s status and keep your place. To start over, open **Manage editions** and choose which progress to reset. Bookmarks stay.
 

@@ -7,6 +7,7 @@ import codes.noli.sniffreader.data.account.Account
 import codes.noli.sniffreader.data.account.AccountStore
 import codes.noli.sniffreader.data.local.DownloadState
 import codes.noli.sniffreader.data.local.SniffDb
+import codes.noli.sniffreader.domain.ReadStatus
 import codes.noli.sniffreader.domain.Shape
 import codes.noli.sniffreader.domain.Sound
 import codes.noli.sniffreader.domain.WaveformRef
@@ -80,15 +81,17 @@ class NativeWaveforms(
         }
     }
 
-    /** Every downloaded recording takes its waveform along. One request after the other, in the background. */
+    /** Every downloaded recording takes its waveform along, and so does one she's in the middle of: it's on Home, with or
+     * without a connection. One request after the other, in the background. */
     suspend fun keep() = withContext(Dispatchers.IO) {
         // A second caller waits and looks again: its download may be newer than the list of the first.
         passes.withLock {
             val a = accounts.current() ?: return@withLock
             val s = client.current()?.takeIf { it.binding == a.binding && !it.expired } ?: return@withLock
-            val here = db.audio().recordings(a.key).filter { it.audio == DownloadState.READY }.map { it.itemId }.toSet()
+            val wanted = (db.audio().recordings(a.key).filter { it.audio == DownloadState.READY }.map { it.itemId } +
+                db.audio().states(a.key).filter { it.status == ReadStatus.READING }.map { it.itemId }).toSet()
             for (entry in db.pagehound().entries(s.binding)) {
-                if (entry.kind != "audio" || entry.audioId !in here) continue
+                if (entry.kind != "audio" || entry.audioId !in wanted) continue
                 val ref = ref(entry.audioId, entry.confirmed) ?: continue
                 // Not whether it's in memory: that may have been shown without room to save it.
                 val file = files.waveform(a, entry.bookId, ref.generation)

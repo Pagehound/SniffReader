@@ -27,6 +27,15 @@ object Sound {
         val low = minOf(sorted[count / 20], high - 25.5)
         return means.map { (.2 + .8 * ((it - low) / (high - low)).coerceIn(0.0, 1.0)).toFloat() }
     }
+
+    /** Where chapters begin on a line of [width], without those that would touch: [gap] from the one before, [edge] from
+     * the end. The start of the book needs none. The same rule as in Pagehound's other apps. */
+    fun marks(starts: List<Double>, seconds: Double, width: Float, gap: Float, edge: Float): List<Float> {
+        if (seconds <= 0) return emptyList()
+        var last = Float.NEGATIVE_INFINITY
+        return starts.filter { it > 0 }.map { (it / seconds * width).toFloat() }
+            .filter { x -> (x - last >= gap && x <= width - edge).also { if (it) last = x } }
+    }
 }
 
 /** The bars of one version of a recording. */
