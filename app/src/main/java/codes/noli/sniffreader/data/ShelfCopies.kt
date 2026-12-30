@@ -34,6 +34,10 @@ data class ShelfCopies(
     /** The title and series on the detail page, with this edition's own reading and listening state. */
     fun display(book: LibraryBook): LibraryBook = volumes[book.bookId] ?: book
 
+    /** An excluded companion cannot supply a series, title or a parent for a local copy. */
+    internal fun without(ids: Set<Long>) = if (ids.isEmpty()) this else ShelfCopies(
+        parent.filter { it.key !in ids && it.value !in ids }, volumes.filterKeys { it !in ids })
+
     fun titles(books: List<LibraryBook>): List<LibraryBook> {
         if (parent.isEmpty()) return if (volumes.isEmpty()) books else books.map(::display)
         val present = books.mapTo(HashSet()) { it.bookId }

@@ -33,7 +33,15 @@ class PagehoundStore(private val db: SniffDb, private val client: PagehoundClien
         val previous = db.withTransaction {
             requireActive(s)
             dao.snapshot(s.binding)?.let { old ->
-                PagehoundCatalog(old.snapshot, Json.decodeFromString(old.libraries), dao.entries(s.binding).map { it.confirmed })
+                // Older snapshots contain a bare library array and are shared-only.
+                val cached = Json.parseToJsonElement(old.libraries)
+                val libraries = when {
+                    cached is JsonArray && !s.privateLibrariesV1 -> Json.decodeFromString<List<JsonObject>>(old.libraries)
+                    cached is JsonObject && s.privateLibrariesV1 && cached.str("login") == s.login ->
+                        cached.array("libraries")
+                    else -> return@let null
+                }
+                PagehoundCatalog(old.snapshot, libraries, dao.entries(s.binding).map { it.confirmed })
             }
         }
         return client.catalog(s, previous)
@@ -48,7 +56,11 @@ class PagehoundStore(private val db: SniffDb, private val client: PagehoundClien
         requireActive(s)
         val grants = catalog.account ?: s
         if (!s.allows(grants)) throw PagehoundError(401)
+        val visibility = catalog.libraries.associate { it.text("id") to it.str("visibility") }
+        if (visibility.values.count { it == "private" } > (if (s.privateLibrariesV1) 1 else 0)) invalidReply()
         val names = catalog.libraries.associate { it.text("id") to it.str("name") }
+        if (names.size != catalog.libraries.size) invalidReply()
+        val prior = dao.entries(s.binding).associateBy { it.item }
         val assigned = dao.assigned(s.binding).associate { it.item to it.bookId }
         var counter = dao.counter()?.last ?: PAGEHOUND_IDS
         val entries = linkedMapOf<String, PagehoundEntry>()
@@ -61,9 +73,18 @@ class PagehoundStore(private val db: SniffDb, private val client: PagehoundClien
                 counter++
                 if (kind == "audio") -counter else counter
             }
-            val name = names[row.text("library")] ?: invalidReply()
+            val library = row.libraryId(s)
+            val name = names[library] ?: invalidReply()
+            if (visibility[library] == "private" && row.str("visibility") != "private" ||
+                visibility[library] == "shared" && row.str("visibility") == "private") invalidReply()
+            val previous = prior[item]?.confirmed
             val data = row.patch {
-                put("libraryName", name)
+                put("library", library)
+                put("libraryName", if (row.str("visibility") == "private") "Private" else name)
+                // Existing verified maps used the original library as part of their disk key.
+                put("_mapLibrary", previous?.str("_mapLibrary").orEmpty().ifBlank {
+                    previous?.str("library").orEmpty().ifBlank { library }
+                })
                 put("canDownload", grants.download && ("canDownload" !in row || row.bool("canDownload")))
                 put("canManage", grants.manage && ("canManage" !in row || row.bool("canManage")))
                 put("canAnalyze", grants.analyze && ("canAnalyze" !in row || row.bool("canAnalyze")))
@@ -74,11 +95,19 @@ class PagehoundStore(private val db: SniffDb, private val client: PagehoundClien
             entries[item] = entry
         }
 
+        if (catalog.collections.any { shelf ->
+                shelf.bool("shared") && shelf.strings("items").any { entries[it]?.confirmed?.str("visibility") == "private" }
+            }) invalidReply()
         val queue = dao.pending(s.binding)
         val pending = queue.map { op ->
             // An attempted write may already have succeeded. Only its receipt can answer that question.
             if (op.error != null) op else {
-                val problem = if (op.attempted || queue.any(op::dependsOn)) op.checkEdition(entries) else op.checkTarget(entries)
+                val problem = when {
+                    op.kind == "collection" && op.body.str("member").let { it.isNotEmpty() && it !in entries } ->
+                        "This edition is no longer available."
+                    op.attempted || queue.any(op::dependsOn) -> op.checkEdition(entries)
+                    else -> op.checkTarget(entries)
+                }
                 if (problem == null) op else op.copy(error = problem).also { dao.update(it) }
             }
         }
@@ -88,7 +117,11 @@ class PagehoundStore(private val db: SniffDb, private val client: PagehoundClien
         dao.retire(s.binding)
         dao.putEntries(visible)
         dao.putCounter(PagehoundCounter(last = counter))
-        dao.putSnapshot(PagehoundSnapshot(s.binding, catalog.snapshot, JsonArray(catalog.libraries).toString(), System.currentTimeMillis()))
+        val scope = if (!s.privateLibrariesV1) JsonArray(catalog.libraries) else buildJsonObject {
+            put("login", s.login)
+            put("libraries", JsonArray(catalog.libraries))
+        }
+        dao.putSnapshot(PagehoundSnapshot(s.binding, catalog.snapshot, scope.toString(), System.currentTimeMillis()))
     }
 
     suspend fun clear(binding: String) = db.withTransaction {
@@ -164,20 +197,33 @@ class PagehoundStore(private val db: SniffDb, private val client: PagehoundClien
                 dao.pending(binding).lastOrNull { it.item == other && it.other == item &&
                     it.kind == "import" && it.body.bool("hold") }?.id.orEmpty()
             } else ""
+        // Undoing a pending split touches the same two editions. Only a displaced
+        // third edition requires a server projection before we can show the match.
+        val replacesPair = kind == "join" && (
+            row?.str("pair")?.let { it.isNotBlank() && it != other } == true ||
+                mate?.str("pair")?.let { it.isNotBlank() && it != item } == true
+            )
         val body = fields.patch {
+            if (replacesPair) put("_replacePair", true)
             if (holdId.isNotBlank()) put("holdId", holdId)
             put("id", id)
             put("kind", kind)
             put("item", item)
             put("base", revision)
             put("generation", row?.text("generation") ?: s.generation.toString())
+            if (kind.affectsAudience && row != null && (s.privateLibrariesV1 || "audienceRevision" in row)) {
+                put("audienceRevision", row.integer("audienceRevision"))
+                if (mate != null) put("otherAudienceRevision", mate.integer("audienceRevision"))
+            }
             if (mate != null) put("otherGeneration", mate.text("generation"))
             if (mate != null && kind == "import") put("otherPairRevision", mate.revision("pair"))
             if (kind in setOf("rating", "analysis", "follow", "place", "import") && row != null && "pairRevision" !in fields) {
                 put("pairRevision", row.revision("pair"))
             }
-            if (kind in setOf("rating", "place", "import", "join", "separate") && "otherBase" !in fields) {
-                put("otherBase", mate?.revision(kind) ?: 0L)
+            // Revision zero still identifies a second edition. A direct observation on a
+            // visible half of a suspended pair must carry no companion precondition.
+            if (mate != null && kind in setOf("rating", "place", "import", "join", "separate") && "otherBase" !in fields) {
+                put("otherBase", mate.revision(kind))
             }
             if (kind == "analysis" && "job" !in fields) {
                 row?.obj("analysis")?.get("id")?.let { put("job", it) }
@@ -239,6 +285,8 @@ class PagehoundStore(private val db: SniffDb, private val client: PagehoundClien
                     count++
                 }
             }
+            // Fetch all affected companions before accepting any subsequent cross-format writes.
+            if (op.replacesPair) break
         }
         count
     }
@@ -253,6 +301,7 @@ class PagehoundStore(private val db: SniffDb, private val client: PagehoundClien
         if (op.kind == "analysis") dao.watchAnalysis(op, receipt)
         if (op.kind == "collection") dao.acknowledgeCollection(op, receipt)
         dao.remove(op.binding, op.id)
+        if (op.replacesPair) return
         val pending = dao.pending(op.binding).map { next ->
             val chained = next.after(op, receipt)
             if (chained != next) dao.update(chained)
@@ -336,11 +385,8 @@ class PagehoundStore(private val db: SniffDb, private val client: PagehoundClien
         if (useDevice) {
             val chosen = group.last()
             val entries = chosen.targets.mapNotNull { dao.entry(binding, it) }.associateBy { it.item }
-            // A personal rating or a direct place belongs to the selected edition. Rebuild
-            // against the reviewed pair, but never apply its anchor to replaced content.
             if (chosen.kind in setOf("rating", "place")) {
-                val current = entries[chosen.item]?.confirmed ?: throw PagehoundError(409)
-                if (current.str("generation") != chosen.body.str("generation")) throw PagehoundError(409)
+                if (!chosen.sameDestination(entries[chosen.item], entries[chosen.other])) throw PagehoundError(409)
             } else chosen.checkTarget(entries)?.let { throw PagehoundError(409, it) }
             val base = when (chosen.kind) {
                 "collection" -> dao.local(binding, "collections")?.json?.objects("collections")

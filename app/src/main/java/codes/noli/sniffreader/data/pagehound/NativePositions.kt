@@ -60,6 +60,7 @@ data class PositionConflict internal constructor(
     internal val revision: Long, internal val generation: String, internal val candidate: JsonObject,
     internal val held: Boolean, internal val latest: String? = null,
     internal val pairRevision: Long = 0, internal val otherRevision: Long? = null,
+    internal val canUseDevice: Boolean = true,
 )
 
 private fun JsonObject.number(name: String) = (get(name) as? JsonPrimitive)?.doubleOrNull?.takeIf { it.isFinite() }
@@ -802,7 +803,7 @@ class NativePositions(
                     val other = data.str("pair").takeIf { it.isNotBlank() }?.let { dao.entry(s.binding, it) }
                     add(PositionConflict(blocked.id, book, title, latest.body.label(recording), server.label(recording),
                         recording, s.binding, e.item, e.revision(), e.generation(), latest.body, false, latest.id,
-                        data.long("pairRevision"), other?.revision()))
+                        data.long("pairRevision"), other?.revision(), latest.sameDestination(e, other)))
                 }
                 for (packet in held) {
                     val id = packet.text("id")

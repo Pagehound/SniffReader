@@ -341,8 +341,8 @@ class NativeMaps internal constructor(
         }
         // The job and map id can change during re-analysis. Reuse requires the exact same pair and originals.
         val identity = hash(listOf(Words.VERSION, account.key, account.libraryId, s.binding, s.instance, s.generation, s.userId,
-            bookId, book.item, e.text("library"), e.text("generation"), e.integer("pairRevision"), r.itemId,
-            mate.item, a.text("library"), a.text("generation"), a.integer("pairRevision"), r.files).joinToString { hash(it.toString()) })
+            bookId, book.item, e.str("_mapLibrary").ifBlank { e.text("library") }, e.text("generation"), e.integer("pairRevision"), r.itemId,
+            mate.item, a.str("_mapLibrary").ifBlank { a.text("library") }, a.text("generation"), a.integer("pairRevision"), r.files).joinToString { hash(it.toString()) })
         return Source(e, a, r, s.login, identity, places, e.integer("followRevision"),
             local.str("analysisPending") + other.str("analysisPending"))
     }

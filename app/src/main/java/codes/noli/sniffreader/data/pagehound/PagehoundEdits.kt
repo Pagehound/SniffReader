@@ -44,11 +44,36 @@ internal val PagehoundChange.targets: List<String>
         else -> listOfNotNull(item, other)
     }
 
+internal val String.affectsAudience get() = this in setOf("metadata", "analysis", "join", "separate")
+
+/** A reviewed finish, reset, rating or follow may move both endpoints. Never retarget it. */
+internal fun PagehoundChange.sameDestination(current: PagehoundEntry?, mate: PagehoundEntry?): Boolean {
+    val edition = current?.confirmed ?: return false
+    if (edition.str("generation") != body.str("generation") || current.json.str("pair") != edition.str("pair")) return false
+    val pair = edition.str("pair")
+    if (pair.isBlank()) return other == null || kind == "rating"
+    return other == pair && mate?.item == pair && mate.confirmed.str("pair") == item && mate.json.str("pair") == item &&
+        mate.confirmed.str("generation") == body.str("otherGeneration") &&
+        edition["pairRevision"] == body["pairRevision"]
+}
+
+internal val PagehoundChange.replacesPair get() = kind == "join" && body.bool("_replacePair")
+
 /** A withdrawn edition must not send private anchors again, even to recover an uncertain receipt. */
 internal fun PagehoundChange.checkEdition(entries: Map<String, PagehoundEntry>): String? {
     if (targets.isEmpty()) return null
     if (targets.any { it !in entries }) return "An edition is no longer available."
     val json = entries.getValue(item).confirmed
+    if (kind.affectsAudience && (json["audienceRevision"] != body["audienceRevision"] ||
+        other != null && entries.getValue(other).confirmed["audienceRevision"] != body["otherAudienceRevision"])) {
+        return "The library changed. Review this edition before editing again."
+    }
+    if (kind == "analysis" && other != null) {
+        val companion = entries.getValue(other).confirmed
+        if ((json.str("visibility") == "private" || companion.str("visibility") == "private") &&
+            (!json.bool("canAnalyze") || !companion.bool("canAnalyze"))) return "Analysis is no longer allowed."
+    }
+    if (kind == "metadata" && !json.bool("canEditMetadata")) return "Editing is no longer allowed."
     if (json.str("generation") != body.str("generation")) return "This edition has changed."
     if (other != null && entries.getValue(other).confirmed.str("generation") != body.str("otherGeneration")) {
         return "The paired edition has changed."
@@ -58,7 +83,11 @@ internal fun PagehoundChange.checkEdition(entries: Map<String, PagehoundEntry>):
 
 /** Underscored fields are device bookkeeping. Pagehound receives only the original direct observation. */
 internal val PagehoundChange.wire: JsonObject
-    get() = if (kind == "place") JsonObject(body - "_follow" - "_parent" - "_otherRestore") else body
+    get() = when (kind) {
+        "place" -> JsonObject(body - "_follow" - "_parent" - "_otherRestore")
+        "join" -> JsonObject(body - "_replacePair")
+        else -> body
+    }
 
 private fun PagehoundChange.samePlaces(entries: Map<String, PagehoundEntry>): Boolean {
     val left = entries[item]?.confirmed ?: return false
@@ -78,12 +107,18 @@ internal fun PagehoundChange.checkTarget(entries: Map<String, PagehoundEntry>): 
     val json = entries.getValue(item).confirmed
     if (kind == "place" && (body.str("action") == "restore" || "_follow" in body || "_parent" in body || body.bool("consent")) && !samePlaces(entries))
         return "One of these places has changed."
+    if (kind in setOf("place", "import", "rating", "analysis", "follow") && other != null &&
+        "pairRevision" in body && body.long("pairRevision") != json.long("pairRevision")) {
+        return "The paired edition has changed."
+    }
     if (kind == "analysis" && body.str("job") != json.obj("analysis")?.str("id").orEmpty()) {
         return "The analysis job has changed."
     }
     if (kind in setOf("rating", "analysis", "place", "import", "follow") && other.orEmpty() != json.str("pair")) {
         return "The paired edition has changed."
     }
+    if (replacesPair && (json.revision("pair") != body.long("base") ||
+        entries[other]?.confirmed?.revision("pair") != body.long("otherBase"))) return "The paired edition has changed."
     if (kind == "separate" && other != json.str("pair")) return "The paired edition has changed."
     return null
 }
@@ -156,6 +191,8 @@ internal fun JsonObject.applyChange(
     receipt: JsonObject? = null,
     preview: JsonObject? = null,
 ): JsonObject {
+    // A replacement can affect four editions. Only a complete server projection can install it.
+    if (operation.replacesPair) return this
     val body = operation.body
     val first = target == operation.item
     val revision = receipt?.let { it[if (first) "revision" else "otherRevision"] as? JsonPrimitive }

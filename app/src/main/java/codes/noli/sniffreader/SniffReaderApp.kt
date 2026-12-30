@@ -98,6 +98,7 @@ class AppContainer(context: Context) {
     val pagehound = PagehoundClient(http, context.accountData, box)
     internal val foregroundUse = ForegroundUse(scope, pagehound::activation, pagehound::current, online, pagehound::reportActivity)
     val nativeStore = PagehoundStore(db, pagehound)
+    internal val publishing = Publishing(db, pagehound)
     /** For the pages of a book, when she allows it. */
     val pictures = PagePictures(defaultHttpClient(), File(context.cacheDir, "pictures"))
     private val files = LibraryFiles(File(context.filesDir, "library"), pictures)

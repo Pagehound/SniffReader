@@ -55,12 +55,14 @@ data class PagehoundSession(
     val finishRevision: Long = 0L,
     val expired: Boolean = false,
     val login: String = UUID.randomUUID().toString(),
+    val privateLibrariesV1: Boolean = false,
+    val uploadOptions: UploadOptions? = null,
 ) {
     internal fun sameAccount(s: PagehoundSession) =
         server == s.server && instance == s.instance && generation == s.generation && userId == s.userId
 
     internal fun allows(s: PagehoundSession?) =
-        s != null && sameAccount(s) && s.binding == binding && s.login == login && !s.expired
+        s != null && sameAccount(s) && s.binding == binding && s.login == login && privateLibrariesV1 == s.privateLibrariesV1 && !s.expired
 
     override fun toString() = "PagehoundSession(active=${!expired})"
 }
@@ -74,6 +76,8 @@ data class PagehoundCatalog(
     val account: PagehoundSession? = null,
 )
 
+private const val PRIVATE_LIBRARIES = "privateLibrariesV1"
+private val capabilities = JsonArray(listOf(JsonPrimitive(PRIVATE_LIBRARIES)))
 private const val JSON_LIMIT = 1024L * 1024L
 private const val DISCOVERY_FAILURE = "This server needs a version of Pagehound with the native reader API."
 private class Tokens(val s: PagehoundSession, val access: String, val refresh: String) {
@@ -109,7 +113,7 @@ class PagehoundClient(
     @Volatile internal var activation = Any()
         private set
     private val direct = http.newBuilder().followRedirects(false).followSslRedirects(false)
-        .cookieJar(CookieJar.NO_COOKIES).retryOnConnectionFailure(false).build()
+        .cache(null).cookieJar(CookieJar.NO_COOKIES).retryOnConnectionFailure(false).build()
     val signedIn: OkHttpClient = direct.newBuilder().addInterceptor(::authorize).build()
 
     /** Discover the protocol before sending her password. The preview never becomes a worker session on its own. */
@@ -134,6 +138,7 @@ class PagehoundClient(
             put("username", username.trim())
             put("password", password)
             put("preview", true)
+            if (info.bool(PRIVATE_LIBRARIES)) put("capabilities", capabilities)
         })
         val reply = try {
             direct.newCall(request).await().readObject(JSON_LIMIT)
@@ -144,6 +149,7 @@ class PagehoundClient(
         val session = PagehoundSession(
             base, reply.text("username"), reply.text("userId"), instance, generation, UUID.randomUUID().toString(),
             reply.bool("download"), reply.bool("analyze"), reply.bool("manage"), reply.bool("metadata"),
+            privateLibrariesV1 = info.bool(PRIVATE_LIBRARIES),
         )
         if (!reply.bool("preview")) throw PagehoundError(0, DISCOVERY_FAILURE)
         val tokens = Tokens(account(session, reply), reply.text("accessToken"), "")
@@ -221,9 +227,34 @@ class PagehoundClient(
     private fun account(s: PagehoundSession, o: JsonObject): PagehoundSession {
         if (o.text("userId") != s.userId || o.text("instance") != s.instance ||
             o.integer("generation") != s.generation) throw PagehoundError(409, "The server or account has changed.")
+        if (s.privateLibrariesV1 != o.bool(PRIVATE_LIBRARIES)) invalidReply()
         return s.copy(username = o.text("username"), download = o.bool("download"), analyze = o.bool("analyze"),
             manage = o.bool("manage"), metadata = o.bool("metadata"),
-            markRead = o.bool("markRead"), finishRevision = o.long("finishRevision"))
+            markRead = o.bool("markRead"), finishRevision = o.long("finishRevision"),
+            uploadOptions = UploadOptions.from(o, s.privateLibrariesV1))
+    }
+
+    /** Upgrade an installed login in place. Never send a capability to a legacy server. */
+    internal suspend fun negotiate(s: PagehoundSession): PagehoundSession = withContext(Dispatchers.IO) {
+        if (s.privateLibrariesV1) return@withContext s
+        val info = direct.newCall(Request.Builder().url("${s.server}/v1/info").build()).await().readObject(JSON_LIMIT)
+        if (info.str("product") != "Pagehound" || info.long("version") != 1L ||
+            info.text("instance") != s.instance || info.integer("generation") != s.generation) throw PagehoundError(409)
+        if (!info.bool(PRIVATE_LIBRARIES)) return@withContext s
+        val reply = request(s, "/v1/session/capabilities", buildJsonObject { put("capabilities", capabilities) })
+        updateAccount(s, account(s.copy(privateLibrariesV1 = true), reply))
+    }
+
+    internal suspend fun permissions(s: PagehoundSession): PagehoundSession =
+        updateAccount(s, account(s, get(s, "/v1/me").readObject(JSON_LIMIT)))
+
+    private suspend fun updateAccount(s: PagehoundSession, next: PagehoundSession) = lock.withLock {
+        prefs.edit { p ->
+            if (!s.allows(sessionOf(p))) throw PagehoundError(401)
+            p[SESSION] = Json.encodeToString(next)
+        }
+        active = active?.let { Tokens(next, it.access, it.refresh) }
+        next
     }
 
     private suspend fun save(t: Tokens) {
@@ -254,7 +285,9 @@ class PagehoundClient(
         val key = try { prefsNow[REFRESH]?.let(box::open) } catch (_: Exception) { null } ?: expire(s)
         val request = post("${s.server}/v1/refresh", buildJsonObject { put("refreshToken", key) })
         val t = try {
-            tokens(s, direct.newCall(request).execute().readObject(JSON_LIMIT))
+            val response = direct.newCall(request).execute().readObject(JSON_LIMIT)
+            // An earlier opt-in may have committed just before its reply was lost.
+            tokens(if (response.bool(PRIVATE_LIBRARIES)) s.copy(privateLibrariesV1 = true) else s, response)
         } catch (e: PagehoundError) {
             if (e.code in listOf(400, 401, 403, 409)) expire(s)
             throw e
@@ -279,10 +312,12 @@ class PagehoundClient(
         if (url.fragment != s.binding || !sameOrigin(url, base)) throw PagehoundError(401)
         fun send(token: Tokens) = chain.proceed(request.newBuilder().header("Authorization", "Bearer ${token.access}").build())
         val first = runBlocking { access(s) }
+        if (!s.allows(first.s)) throw PagehoundError(409)
         var r = send(first)
         if (r.code == 401) {
             r.close()
             val next = runBlocking { access(s, first.access) }
+            if (!s.allows(next.s)) throw PagehoundError(409)
             r = send(next)
             if (r.code == 401) {
                 r.close()
@@ -312,7 +347,21 @@ class PagehoundClient(
     }
 
     suspend fun get(s: PagehoundSession, path: String): Response =
-        signedIn.newCall(Request.Builder().url(url(s, path)).build()).await()
+        signedIn.newCall(Request.Builder().url(url(s, path)).tag(PagehoundSession::class.java, s).build()).await()
+
+    internal suspend fun request(s: PagehoundSession, path: String, body: JsonObject? = null): JsonObject {
+        val request = if (body == null) Request.Builder().url(url(s, path)) else post(url(s, path), body).newBuilder()
+        return signedIn.newCall(request.tag(PagehoundSession::class.java, s).build()).await().readObject(JSON_LIMIT)
+    }
+
+    internal suspend fun send(s: PagehoundSession, path: String, bytes: ByteArray? = null, size: Int = 0): JsonObject? {
+        val request = Request.Builder().url(url(s, path)).tag(PagehoundSession::class.java, s)
+            .post((bytes ?: ByteArray(0)).toRequestBody(null, 0, size)).build()
+        val reply = signedIn.newCall(request).await()
+        if (reply.code == 204) return reply.use { null }
+        if (bytes != null) reply.use { throw PagehoundError(it.code) }
+        return reply.readObject(JSON_LIMIT)
+    }
 
     internal suspend fun reportActivity(s: PagehoundSession) {
         if (!s.allows(current())) return
@@ -344,7 +393,7 @@ class PagehoundClient(
         try {
             walk(s, prior)
         } catch (e: PagehoundError) {
-            if (e.code != 409 && e.code != 410) throw e
+            if (e.code != 409 && e.code != 410 && !(e.code == 403 && prior != null)) throw e
             walk(s, null)
         }
     }
@@ -375,14 +424,15 @@ class PagehoundClient(
                 first = result
                 pageAccount = grants
             }
-            if (grants != pageAccount || result.text("snapshot") != first.text("snapshot")) throw PagehoundError(409)
+            if (grants != pageAccount || result["libraries"] != first["libraries"] ||
+                result.text("snapshot") != first.text("snapshot")) throw PagehoundError(409)
             if (!result.containsKey("cursor")) invalidReply()
             cursor = if (result["cursor"] == JsonNull) "" else result.text("cursor")
             if (!cursors.add(cursor)) invalidReply()
             for (item in result.array("items")) {
                 if (!ids.add(item.text("id")) || item.text("kind") !in setOf("epub", "audio")) invalidReply()
                 item.text("generation")
-                item.text("library")
+                item.libraryId(s)
                 for (track in item.array("tracks")) {
                     // Stream-only readers get the EPUB's identity for matching but no file endpoint.
                     if (!grants.download && item.str("kind") == "epub" && track["path"] == JsonPrimitive("")) continue
@@ -435,7 +485,7 @@ class PagehoundClient(
 
     internal suspend fun change(s: PagehoundSession, body: JsonObject): JsonObject = withContext(Dispatchers.IO) {
         if (!s.allows(current())) throw PagehoundError(401)
-        signedIn.newCall(post(url(s, "/v1/change"), body)).await().readObject(JSON_LIMIT)
+        request(s, "/v1/change", body)
     }
 
     private fun post(url: String, body: JsonObject) = Request.Builder().url(url)

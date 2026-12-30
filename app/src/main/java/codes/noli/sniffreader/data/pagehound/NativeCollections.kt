@@ -172,6 +172,16 @@ private fun shelves(confirmed: List<JsonObject>, pending: List<PagehoundChange>)
     return shelves
 }
 
+/** Keep the exact membership even after the Room grid has grouped a pair. */
+internal fun memberships(cache: JsonObject?, pending: List<PagehoundChange>): Map<String, Set<Long>> {
+    val ids = cache?.obj("ids") ?: return emptyMap()
+    val result = mutableMapOf<String, MutableSet<Long>>()
+    for ((key, shelf) in shelves(cache.objects("collections"), pending)) {
+        for (item in shelf.members) result.getOrPut(item) { mutableSetOf() }.add(ids.long(key))
+    }
+    return result
+}
+
 /** A receipt must survive a connection loss before the next catalog, including an offline create followed by an add. */
 internal suspend fun PagehoundDao.acknowledgeCollection(op: PagehoundChange, receipt: JsonObject) {
     if (op.kind != "collection") return

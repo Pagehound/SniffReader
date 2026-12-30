@@ -25,6 +25,9 @@ data class SharedPair private constructor(
     val canDownload: Boolean,
     val pending: String?,
     val pendingAction: String,
+    val ebookAudience: Long,
+    val audioAudience: Long,
+    val personal: Boolean,
 ) {
     companion object {
         fun shown(binding: String, ebook: JsonObject, audio: JsonObject, request: PagehoundChange?): SharedPair {
@@ -36,6 +39,8 @@ data class SharedPair private constructor(
                 job?.str("id").orEmpty(), job?.long("revision") ?: 0, job?.str("state").orEmpty(), ebook.str("mapId"),
                 allowed("canAnalyze"), allowed("canManage"), allowed("canDownload"),
                 request?.id, ebook.str("analysisPending"),
+                ebook.long("audienceRevision"), audio.long("audienceRevision"),
+                ebook.str("visibility") == "private" || audio.str("visibility") == "private",
             )
         }
     }

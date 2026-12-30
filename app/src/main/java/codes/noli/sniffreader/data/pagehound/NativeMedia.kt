@@ -178,6 +178,7 @@ class NativeMedia(
             }
             val route = if (save) "/v1/files/" else "/v1/playback/"
             val request = Request.Builder().url(client.url(session, route + suffix))
+                .tag(PagehoundSession::class.java, session)
                 .header("Accept-Encoding", "identity")
                 .header("Cache-Control", "no-store")
             if (start != 0L || length != size) {

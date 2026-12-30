@@ -86,6 +86,7 @@ class PagehoundLibrary(
                     val a = account(s)
                     install(a, s, snapshot, plan)
                     finishActivation(s)
+                    sounds.tidy(a.key)
                 } catch (e: Exception) {
                     // Until the Room commit, absolutely no new writing or automatic follow is allowed.
                     if (first && dao.journal(s.binding)?.stage == CONNECTING) {
@@ -135,7 +136,8 @@ class PagehoundLibrary(
         if (playing?.startsWith("ph:") == true) {
             val old = dao.entries(s.binding).find { it.audioId == playing }
             val incoming = snapshot.items.find { it.str("id") == old?.item }
-            if (old == null || incoming == null || s.download && !current.download ||
+            if (old == null || incoming == null ||
+                old.confirmed.bool("canDownload") && (!current.download || "canDownload" in incoming && !incoming.bool("canDownload")) ||
                 listOf("generation", "pair", "pairRevision").any { incoming[it] != old.confirmed[it] }) {
                 voice.silence(playing)
                 positions.endAlong()
@@ -159,11 +161,19 @@ class PagehoundLibrary(
             if (dao.journal(binding) != null) return@withLock SyncResult.PARTLY
             try {
                 val a = account(s)
-                store.flush(s)
-                val snapshot = store.catalog(s)
-                install(a, s, snapshot, null)
-                val latest = snapshot.account ?: s
-                sounds.tidy(a.key)
+                val active = client.negotiate(s)
+                // Reauthorize queued actions before sending them, even after an offline audience change.
+                suspend fun reconcile(): PagehoundSession {
+                    val snapshot = store.catalog(active)
+                    install(a, active, snapshot, null)
+                    sounds.tidy(a.key)
+                    return snapshot.account ?: active
+                }
+                var latest = reconcile()
+                if (dao.pending(binding).any { it.error == null }) {
+                    store.flush(latest)
+                    latest = reconcile()
+                }
                 catalog.refreshArt(a, latest)
                 if (latest.download) queueMaps()
                 SyncResult.OK
@@ -227,13 +237,23 @@ class PagehoundLibrary(
             if (kind == "analysis" || kind == "separate") {
                 if (s.expired || shown == null || !shown.current(dao, entry)) return@withTransaction false
                 if (kind == "separate") {
-                    if (!s.manage || !shown.canManage || fields.str("other") != shown.audio) return@withTransaction false
+                    if ((!shown.personal && (!s.manage || !shown.canManage)) || fields.str("other") != shown.audio) return@withTransaction false
                 } else {
                     if (fields.str("job") != shown.job) return@withTransaction false
                     // Pagehound also accepts start and again from a reader as approval requests.
-                    if ((!s.analyze || !shown.canAnalyze) && fields.str("action") !in setOf("start", "again"))
+                    if ((!s.analyze || !shown.canAnalyze) &&
+                        (shown.personal || fields.str("action") !in setOf("start", "again")))
                         return@withTransaction false
                 }
+            }
+            if (kind == "join") {
+                val mate = dao.entry(s.binding, fields.str("other")) ?: return@withTransaction false
+                if ("otherBase" in fields && fields.long("otherBase") != mate.json.long("pairRevision") ||
+                    "otherGeneration" in fields && fields.str("otherGeneration") != mate.json.str("generation")) return@withTransaction false
+                if (s.expired || fields.long("audienceRevision") != entry.json.long("audienceRevision") ||
+                    fields.long("otherAudienceRevision") != mate.json.long("audienceRevision")) return@withTransaction false
+                if (entry.json.str("visibility") != "private" && mate.json.str("visibility") != "private" &&
+                    (!s.manage || !entry.json.bool("canManage") || !mate.json.bool("canManage"))) return@withTransaction false
             }
             if ("generation" in fields && fields.str("generation") != entry.json.str("generation")) return@withTransaction false
             if ("pairRevision" in fields && fields.long("pairRevision") != entry.json.long("pairRevision")) return@withTransaction false

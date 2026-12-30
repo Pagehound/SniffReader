@@ -83,13 +83,13 @@ class Details(
     private val edits = ShelfEdits(dao, accounts, queueSend)
     fun native(db: SniffDb, client: PagehoundClient, catalog: NativeCatalog) = edits.native(db, client, catalog)
 
-    suspend fun setGenre(bookId: Long, genre: String, on: Boolean) = change(bookId) { books ->
+    suspend fun setGenre(bookId: Long, genre: String, on: Boolean, audience: Long? = null) = change(bookId) { books ->
         val b = books.firstOrNull { it.bookId == bookId } ?: return@change
         val choices = Genres.choices(books)
         val name = if (bookId.needsBinding && genre in choices) genre else Genres.tidy(genre, choices).ifEmpty { return@change }
         if (on && bookId.needsBinding && !PagehoundGenres.canAdd(name)) return@change
         if ((name in b.genres) == on) return@change
-        save(b, genres = if (on) b.genres + name else b.genres - name)
+        save(b, audience = audience, genres = if (on) b.genres + name else b.genres - name)
     }
 
     /** Bulk genre changes are local. Editing a shared edition requires choosing that edition explicitly. */
@@ -104,20 +104,22 @@ class Details(
     }
 
     /** [name] null: in no series. [number] null: the next free one, or the one it has if it's in this series already. */
-    suspend fun setSeries(bookId: Long, name: String?, number: Double? = null) = change(bookId) { books ->
+    suspend fun setSeries(bookId: Long, name: String?, number: Double? = null, audience: Long? = null) = change(bookId) { books ->
         val b = books.firstOrNull { it.bookId == bookId } ?: return@change
         val typed = name?.takeIf { n -> books.any { it.seriesName == n } } ?: SeriesRules.tidy(name.orEmpty())
-        if (typed.isEmpty()) return@change if (b.seriesName != null) save(b, series = "") else Unit
+        if (typed.isEmpty()) return@change if (b.seriesName != null) save(b, audience = audience, series = "") else Unit
         val mates = books.filter { it.bookId != bookId && it.seriesName.equals(typed, ignoreCase = true) }
         val kept = b.seriesIndex.takeIf { b.seriesName.equals(typed, ignoreCase = true) }
         val index = number ?: kept ?: SeriesRules.free(mates)
         if (!index.isFinite() || b.seriesName.equals(typed, ignoreCase = true) && b.seriesIndex == index) return@change
-        save(b, series = mates.firstOrNull()?.seriesName ?: typed, number = index)
+        save(b, audience = audience, series = mates.firstOrNull()?.seriesName ?: typed, number = index)
     }
 
-    private suspend fun ShelfEdits.Change.save(b: LibraryBook, genres: List<String>? = null, series: String? = null, number: Double? = null) {
+    private suspend fun ShelfEdits.Change.save(
+        b: LibraryBook, genres: List<String>? = null, series: String? = null, number: Double? = null, audience: Long? = null,
+    ) {
         if (b.bookId.needsBinding) {
-            modify { s -> edit(store, account, s, b.bookId, genres, series, number) }
+            modify { s -> edit(store, account, s, b.bookId, genres, series, number, audience) }
         } else if (genres != null) {
             dao.setOwnGenres(account.key, b.bookId, genres.distinct().joinToString("\n"), b.genres.joinToString("\n"))
         } else if (series != null) dao.setOwnSeries(account.key, b.bookId, series, number)

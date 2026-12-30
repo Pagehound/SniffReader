@@ -193,6 +193,41 @@ class NativeCatalogTest {
         assertEquals(state, h.audio.state(key, audio.audioId))
     }
 
+    @Test fun aShareKeepsBothDownloadsAndTheTieButInvalidatesOnlyTheMovedArtwork() = runBlocking {
+        val mine = text.copy(data = text.confirmed.patch {
+            put("visibility", "private"); put("audienceRevision", 1); put("cover", "/v1/covers/text")
+        }.toString())
+        install(mine, audio)
+        val epub = h.files.epub(account, text.bookId).apply { writeText("original bytes") }
+        val art = h.files.catalogCover(account, text.bookId, "old").apply { writeText("private cover") }
+        h.dao.setChoice(key, text.bookId, Choice.WANTED, DownloadState.READY)
+        h.dao.setFile(key, text.bookId, epub.path, "original", 5)
+        h.dao.setCover(key, text.bookId, art.path)
+        h.audio.setChoice(key, audio.audioId, Choice.WANTED, DownloadState.READY)
+        h.audio.putProof(key, audio.audioId, text.bookId, Proof.PROVEN, "verified")
+        val tie = TieEntity(key, audio.audioId, 1, 2, 15, 0.7)
+        h.audio.upsertTie(tie)
+        val promoted = mine.copy(data = mine.confirmed.patch {
+            put("visibility", "shared"); put("audienceRevision", 2); put("library", "spoken")
+        }.toString())
+        install(promoted, audio)
+        assertEquals("original bytes", epub.readText())
+        assertFalse(art.exists())
+        assertNull(h.dao.book(key, text.bookId)!!.coverFile)
+        assertEquals(DownloadState.READY, h.dao.book(key, text.bookId)!!.downloadState)
+        assertEquals(DownloadState.READY, h.audio.recording(key, audio.audioId)!!.audio)
+        assertEquals(Proof.PROVEN, h.audio.recording(key, audio.audioId)!!.proof)
+        assertEquals(tie, h.audio.tie(key, audio.audioId))
+        assertTrue(removedMaps.isEmpty())
+
+        val negotiated = session.copy(privateLibrariesV1 = true)
+        h.accountData.edit { it[PagehoundClient.SESSION] = Json.encodeToString(negotiated) }
+        assertFalse(catalog.edit(store, account, negotiated, text.bookId, series = "Private series", audience = 1))
+        assertTrue(native.pending(session.binding).isEmpty())
+        assertTrue(catalog.edit(store, account, negotiated, text.bookId, series = "Shared series", audience = 2))
+        assertEquals(2L, native.pending(session.binding).single().wire.integer("audienceRevision"))
+    }
+
     @Test fun refreshPreservesChoicesAndProofButReplacementsAndLostGrantsDiscardCopies() = runBlocking {
         install(text, audio)
         val epub = h.files.epub(account, text.bookId).apply { writeText("version one") }

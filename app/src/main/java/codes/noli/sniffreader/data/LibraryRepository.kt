@@ -146,6 +146,7 @@ data class Library(val books: List<LibraryBook>?, val seriesSortNames: Map<Long,
     /** She only listens. Then [line] is about the audiobooks' server. */
     val audioOnly: Boolean = false,
     val copies: ShelfCopies = ShelfCopies(),
+    val binding: String? = null,
 ) {
     val titles by lazy { copies.titles(books.orEmpty()) }
     fun titleFor(id: Long) = titles.firstOrNull { it.bookId == (copies.parent[id] ?: id) }
@@ -274,7 +275,7 @@ class LibraryRepository(
                 BookCollection(id, own.first().name, own.first().shared, own.mapNotNull { byId[it.bookId] }.sortedWith(Shelves.inShelf))
             }.sortedBy { it.name.lowercase() }
             Library(books, series.associate { it.seriesId to it.sortName }, line, meta?.lastSuccessAt, meta?.lastResult, shelves, more.unsent > 0, more.photos.associate { it.name to it.photo!! },
-                audio = AudioLine(more.audio?.lastSuccessAt, more.audio?.lastResult, more.listening), copies = shelfCopies(books, rows, links))
+                audio = AudioLine(more.audio?.lastSuccessAt, more.audio?.lastResult, more.listening), copies = shelfCopies(books, rows, links), binding = s.account.binding)
         }.let { all -> s.account.tree?.let { tree -> all.forFolder(s, tree) } ?: if (s.account.hasBooks) all else all.forAudio() }
     }.distinctUntilChanged().flowOn(Dispatchers.IO)
 

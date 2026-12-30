@@ -36,7 +36,8 @@ internal suspend fun refreshCovers(
         val data = e.json
         val path = data.str("cover").ifBlank { return }
         val generation = data.str("generation")
-        val file = files.catalogCover(account, e.bookId, "$generation/$path")
+        val revision = data.str("audienceRevision").let { if (it.isEmpty()) "" else "/$it" }
+        val file = files.catalogCover(account, e.bookId, "$generation$revision/$path")
         if (file.path == books[e.bookId]?.coverFile && file.isFile) return
         if (!files.hasSpace() || !s.allows(client.current())) return
         if (!file.isFile) {
@@ -53,6 +54,7 @@ internal suspend fun refreshCovers(
         db.withTransaction {
             val live = db.pagehound().byBook(s.binding, e.bookId)?.json
             if (live == null || live.str("cover") != path || live.str("generation") != generation ||
+                live["audienceRevision"] != data["audienceRevision"] ||
                 !s.allows(client.current()) || db.library().book(account.key, e.bookId) == null) {
                 file.delete()
                 return@withTransaction

@@ -100,7 +100,8 @@ class NativeCatalog(
             }
             if (old?.seriesId != seriesId) old?.seriesId?.let(oldSeries::add)
             val replaced = old != null && old.lastModified != edition.generation
-            val sameArt = !replaced && (previousData == null || previousData.str("cover") == edition.cover)
+            val sameArt = !replaced && (previousData == null || previousData.str("cover") == edition.cover &&
+                previousData["audienceRevision"] == edition.data["audienceRevision"])
             if (!sameArt) dropArt.add(e.bookId)
             val lostDownload = !allowed && old != null && (previousData?.bool("canDownload") == true ||
                 old.epubFile != null || old.downloadState != DownloadState.ABSENT)
@@ -136,7 +137,10 @@ class NativeCatalog(
                 else {
                     if (facts != r.facts()) audio.updateFacts(facts)
                     if (!sameArt && r.coverFile != null) audio.setCover(key, e.audioId, null, 0)
-                    if ((!allowed || newFiles) && r.audio != DownloadState.ABSENT) audio.setAudio(key, e.audioId, DownloadState.ABSENT)
+                    if (!allowed || newFiles) {
+                        native.removeLocal(s.binding, NativeMedia.receiptKey(e.audioId))
+                        if (r.audio != DownloadState.ABSENT) audio.setAudio(key, e.audioId, DownloadState.ABSENT)
+                    }
                 }
             }
         }
@@ -154,6 +158,8 @@ class NativeCatalog(
             }
             if (entry.kind == "epub") dropMaps.add(entry.bookId)
             else recordings[entry.audioId]?.bookId?.takeIf { it >= PAGEHOUND_IDS }?.let(dropMaps::add)
+            native.removeLocal(s.binding, "watch:" + entry.item)
+            if (entry.kind == "audio") native.removeLocal(s.binding, NativeMedia.receiptKey(entry.audioId))
             dropRow(key, entry.bookId, signOut = false)
         }
         if (withdrawn != JsonObject(retained)) {
@@ -244,7 +250,7 @@ class NativeCatalog(
     /** null leaves the field unchanged. An empty series removes it and its number. */
     suspend fun edit(
         store: PagehoundStore, account: Account, s: PagehoundSession, bookId: Long,
-        genres: List<String>? = null, series: String? = null, number: Double? = null,
+        genres: List<String>? = null, series: String? = null, number: Double? = null, audience: Long? = null,
     ): Boolean = db.catalogEdit(false) {
         val live = client.current()
         if (account.binding != s.binding || !s.metadata || !s.allows(live) || live?.metadata != true ||
@@ -252,6 +258,8 @@ class NativeCatalog(
         val e = native.byBook(s.binding, bookId) ?: return@catalogEdit false
         val book = library.book(account.key, bookId) ?: return@catalogEdit false
         val data = e.json
+        if (s.privateLibrariesV1 && ("audienceRevision" !in data || data.integer("audienceRevision") != audience))
+            return@catalogEdit false
         if (book.downloadState == DownloadState.GONE || book.uuid != e.item ||
             book.lastModified != data.str("generation") || !data.bool("canEditMetadata")) return@catalogEdit false
         if (native.pending(s.binding).any {
