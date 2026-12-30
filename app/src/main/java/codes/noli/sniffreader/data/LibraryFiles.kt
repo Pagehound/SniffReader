@@ -25,6 +25,11 @@ class LibraryFiles(private val root: File, private val pictures: PagePictures? =
 
     /** A recording's own, which is square. */
     fun audioCover(account: Account, itemId: String, version: Long) = File(own(account), "covers/audio-$itemId-${java.lang.Long.toHexString(version)}.webp").apply { parentFile!!.mkdirs() }
+    /** How loud a recording is, as Pagehound sent it. Its own id is negative, whatever ebook it's shown with. */
+    fun waveform(account: Account, bookId: Long, generation: String) = File(own(account), "waveforms/$bookId-$generation.json").apply { parentFile!!.mkdirs() }
+    fun deleteWaveforms(account: Account, bookId: Long, keep: File? = null) {
+        File(own(account), "waveforms").listFiles { f -> f.name.startsWith("$bookId-") && f != keep }?.forEach { it.delete() }
+    }
     /** She signed out of Audiobookshelf. */
     fun deleteAudioCovers() { root.listFiles().orEmpty().forEach { d -> File(d, "covers").listFiles { f -> f.name.startsWith("audio-") }?.forEach { it.delete() } } }
 

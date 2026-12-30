@@ -8,6 +8,7 @@ import codes.noli.sniffreader.data.SyncResult
 import codes.noli.sniffreader.listen.AudioStore
 import codes.noli.sniffreader.listen.Voice
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
@@ -187,7 +188,11 @@ class PrivateLibrariesTest {
         assertEquals(SyncResult.FAILED, h.library.sync())
         assertEquals(SyncLine.PagehoundFailed, h.library.library.first().line)
         intercept = { null }
+        // What a sync begins finds the lock free, so it can never hold up a sign-out.
+        var free = false
+        library.synced = { free = runBlocking { kotlinx.coroutines.withTimeoutOrNull(5_000) { library.recover(); true } } == true }
         assertEquals(SyncResult.OK, h.library.syncHosted(old.binding))
+        assertTrue(free)
         assertEquals(SyncLine.FolderUnreadable, h.library.library.first().line)
 
         // A second failed request shouldn't hide a retry in progress or a full disk.
@@ -200,6 +205,45 @@ class PrivateLibrariesTest {
         h.folder.beforeList = { assertEquals(SyncLine.Checking, h.library.library.first().line) }
         assertEquals(SyncResult.OFFLINE, h.library.sync())
         assertEquals(SyncLine.NoSpace, h.library.library.first().line)
+    }
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @Test fun signingOutDoesNotWaitForAWaveform() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val sounds = AudioStore(context, h.root.resolve("audio"), h.audio, h.absClient, h.accounts, h.absAccounts,
+            h.files, h.dao, h.queue) { h.settings.listening().auto }
+        val voice = Voice(context, this, h.dao, h.audio, h.accounts, h.absAccounts, h.listening, sounds, h.settings)
+        val positions = NativePositions(h.db, client, store, h.accounts, h.queue)
+        val waves = NativeWaveforms(h.db, client, h.accounts, h.files)
+        val catalog = NativeCatalog(h.db, client, h.files, NativeMedia(h.db, client, h.accounts, h.files), positions)
+            .also { it.store = store; it.removeWaveforms = waves::remove }
+        val library = PagehoundLibrary(h.db, h.accounts, client, store, catalog,
+            LegacyImport(h.db, h.files, store), positions, sounds, voice, h.queue) {}
+        val s = install()
+        val account = checkNotNull(h.accounts.current())
+        val generation = "a".repeat(64)
+        val entry = checkNotNull(dao.entry(s.binding, "a"))
+        dao.putEntries(listOf(entry.copy(data = JsonObject(entry.confirmed + jsonObject("""{"generation":"$generation","waveform":"/v1/waveforms/a"}""")).toString())))
+        h.audio.insert(codes.noli.sniffreader.data.local.RecordingEntity(account.key, entry.audioId, entry.bookId, "Coast", "", "", null, "", null, null, null,
+            1.0, "", "", 1, 1, 1, audio = codes.noli.sniffreader.data.local.DownloadState.READY))
+        val began = java.util.concurrent.CountDownLatch(1)
+        val go = java.util.concurrent.CountDownLatch(1)
+        intercept = { path ->
+            if (path != "/v1/waveforms/a") null
+            else { began.countDown(); go.await(20, java.util.concurrent.TimeUnit.SECONDS); ok("""{"version":1,"generation":"$generation","count":3,"levels":"AQID"}""") }
+        }
+        val pass = async(Dispatchers.IO) { waves.keep() }
+        kotlinx.coroutines.withContext(Dispatchers.IO) { assertTrue(began.await(20, java.util.concurrent.TimeUnit.SECONDS)) }
+        Dispatchers.setMain(Dispatchers.Unconfined)
+        try {
+            assertEquals(true, kotlinx.coroutines.withTimeoutOrNull(10_000) { library.signOut(discard = true) })
+        } finally {
+            Dispatchers.resetMain()
+            go.countDown()
+        }
+        pass.await()
+        assertTrue(waves.shapes.value.isEmpty())
+        assertFalse(h.files.waveform(account, entry.bookId, generation).exists())
     }
 
     @Test fun preDeviceLoginCanReconnectWithoutDiscardingTheOfflineShelf() = runBlocking {

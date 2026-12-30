@@ -18,6 +18,8 @@ For a hosted library, sign in to [Pagehound Server](https://github.com/Pagehound
 
 Open a paired book and choose **Read** (open book), **Listen** (headphones) or **Read Along** (headphones over a book). When timing data is available, you can switch formats at the same passage. To use Read Along offline, download both editions and let the app save the timing data.
 
+The player, the mini-player and in-progress books show how loud the whole recording is, as measured by Pagehound Server 0.1.3 or later. Downloaded audiobooks keep their waveform offline. A folder audiobook, or one that hasn’t been measured yet, shows an even line.
+
 Use **Mark finished** or **Mark unfinished** to change a book’s status and keep your place. To start over, open **Manage editions** and choose which progress to reset. Bookmarks stay.
 
 On older Pagehound servers, Sniff Reader hides status changes that would move your place. If the server can only reset both editions together, you’ll see **Reset both editions**.

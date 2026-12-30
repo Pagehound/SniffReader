@@ -55,9 +55,11 @@ class NativeCatalogTest {
     private val media = NativeMedia(h.db, client, accounts, h.files)
     private val positions = NativePositions(h.db, client, store, accounts, h.queue)
     private val removedMaps = mutableListOf<Long>()
+    private val removedWaveforms = mutableListOf<Long>()
     private val catalog = NativeCatalog(h.db, client, h.files, media, positions).also {
         it.store = store
         it.removeMap = { _, id -> removedMaps.add(id) }
+        it.removeWaveforms = { _, id -> removedWaveforms.add(id) }
     }
     private lateinit var account: Account
     private val key get() = account.key
@@ -266,6 +268,19 @@ class NativeCatalogTest {
         assertEquals(DownloadState.ABSENT, h.dao.book(key, text.bookId)!!.downloadState)
         assertEquals(DownloadState.ABSENT, h.audio.recording(key, audio.audioId)!!.audio)
         assertEquals(Choice.WANTED, h.audio.recording(key, audio.audioId)!!.choice)
+    }
+
+    @Test fun waveformsLeaveWithTheirOwnRecording() = runBlocking {
+        install(text, audio, another)
+        install(edition("text", text.bookId, "audio", version = 'b'), audio, another)
+        assertTrue(removedWaveforms.isEmpty())
+        val replaced = edition("audio", audio.bookId, "text", version = 'b')
+        install(text, replaced, another)
+        assertEquals(listOf(audio.bookId), removedWaveforms)
+        install(text, replaced)
+        assertEquals(listOf(audio.bookId, another.bookId), removedWaveforms)
+        catalog.clear(account, session)
+        assertTrue(removedWaveforms.drop(2).contains(audio.bookId) && removedWaveforms.none { it > 0 })
     }
 
     @Test fun lostGrantRetainsPlacesUntilSignOutAndNeverDropsFolderOrLegacyRows() = runBlocking {

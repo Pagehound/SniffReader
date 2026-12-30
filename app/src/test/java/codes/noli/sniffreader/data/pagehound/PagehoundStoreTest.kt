@@ -12,6 +12,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import mockwebserver3.Dispatcher
 import mockwebserver3.MockResponse
@@ -58,6 +59,23 @@ class PagehoundUpgradeTest {
             db.query("SELECT count(*) FROM pagehound_changes").use {
                 assertTrue(it.moveToFirst())
                 assertEquals(0, it.getInt(0))
+            }
+        }
+    }
+
+    @Test fun `upgrading v12 forgets only which catalog it had`() {
+        val helper = MigrationTestHelper(InstrumentationRegistry.getInstrumentation(), SniffDb::class.java)
+        helper.createDatabase("waveforms", 12).use { db ->
+            db.execSQL("INSERT INTO pagehound_snapshot VALUES('dev','s9','[]',77)")
+            db.execSQL("INSERT INTO pagehound_entries VALUES('dev','a',-5,'{\"id\":\"a\"}','{\"rating\":4}',1)")
+            db.execSQL("""INSERT INTO pagehound_changes(sequence,id,binding,item,other,kind,payload,attempted,error)
+                VALUES(3,'op','dev','a',NULL,'rating','{"stars":4}',1,NULL)""")
+        }
+        helper.runMigrationsAndValidate("waveforms", 13, true).use { db ->
+            db.query("""SELECT snapshot, libraries, checkedAt, data, pendingData, payload, attempted FROM pagehound_snapshot
+                JOIN pagehound_entries USING(binding) JOIN pagehound_changes USING(binding,item)""").use {
+                assertTrue(it.moveToFirst())
+                assertEquals(listOf("", "[]", "77", "{\"id\":\"a\"}", "{\"rating\":4}", "{\"stars\":4}", "1"), List(7, it::getString))
             }
         }
     }
@@ -132,6 +150,30 @@ class PagehoundStoreTest {
         } catch (e: PagehoundError) {
             assertEquals(code, e.code)
         }
+    }
+
+    @Test fun `after the upgrade one whole catalog brings earlier waveforms and keeps a pending edit`() = runBlocking {
+        val s = install()
+        store.enqueue(s.binding, "e", "rating", buildJsonObject { put("stars", 5) })
+        val before = checkNotNull(dao.snapshot(s.binding))
+        dao.putSnapshot(before.copy(snapshot = ""))
+        requests.clear()
+        respond = { if (it.target.startsWith("/v1/catalog")) MockResponse(503) else null }
+        failure(503) { store.catalog(s) }
+        // Until it works, everything is as it was.
+        assertEquals(before.libraries, dao.snapshot(s.binding)?.libraries)
+        assertEquals(5L, dao.entry(s.binding, "e")!!.json.long("rating"))
+        val measured = audio.dropLast(1) + ""","waveform":"/v1/waveforms/a"}"""
+        respond = { if (it.target == "/v1/catalog") ok(full.replace(audio, measured)) else null }
+        store.install(s, store.catalog(s))
+        assertEquals(listOf("/v1/catalog", "/v1/catalog"), requests.map { it.target })
+        assertEquals("/v1/waveforms/a", dao.entry(s.binding, "a")!!.confirmed.str("waveform"))
+        assertEquals(5L, dao.entry(s.binding, "e")!!.json.long("rating"))
+        assertEquals(1, dao.pending(s.binding).size)
+        requests.clear()
+        respond = { if (it.target == "/v1/catalog?since=s1") ok("""{$grants,"cursor":null,"snapshot":"s2","items":[],"removed":[],"collections":[]}""") else null }
+        store.catalog(s)
+        assertEquals(listOf("/v1/catalog?since=s1"), requests.map { it.target })
     }
 
     @Test fun `foreground use rotates once and never reports for a preview or replacement login`() = runBlocking {

@@ -55,6 +55,10 @@ import codes.noli.sniffreader.domain.AudioChapter
 import codes.noli.sniffreader.domain.AudioDownload
 import codes.noli.sniffreader.domain.AudioText
 import codes.noli.sniffreader.domain.ServerListening
+import codes.noli.sniffreader.domain.Shape
+import codes.noli.sniffreader.domain.Sound
+import codes.noli.sniffreader.domain.WaveformRef
+import codes.noli.sniffreader.domain.sharedLevels
 import codes.noli.sniffreader.listen.Playing
 import codes.noli.sniffreader.listen.StopAfter
 import codes.noli.sniffreader.listen.VoiceTrouble
@@ -110,13 +114,19 @@ abstract class Screens(private val folder: String, private val textSize: Float) 
         SingletonImageLoader.setUnsafe(ImageLoader.Builder(ApplicationProvider.getApplicationContext()).coroutineContext(Dispatchers.Unconfined).build())
     }
 
-    private fun shot(name: String, content: @Composable () -> Unit) {
+    /** As if Pagehound had measured this one. The values are the ones every Pagehound app is tested with. */
+    private fun ShelfUi.measured(itemId: String) = copy(
+        waveform = { if (it == itemId) WaveformRef(it, "g", "/v1/waveforms/1") else null },
+        waveforms = KnownWaveforms(itemId to Shape("g", Sound.bars(sharedLevels()))),
+    )
+
+    private fun shot(name: String, measured: String = "", content: @Composable () -> Unit) {
         RuntimeEnvironment.setFontScale(textSize)
         rule.setContent {
             CompositionLocalProvider(LocalShelfUi provides ShelfUi(
                 canDownloadEbooks = true, canDownloadAudio = true, onRate = { _, _, _ -> },
                 edition = { EditionUi(ready = false, places = Places.TOGETHER) },
-            )) { SrTheme { Box(Modifier.fillMaxSize().padding(top = 40.dp, bottom = 41.dp)) { content() } } }
+            ).measured(measured)) { SrTheme { Box(Modifier.fillMaxSize().padding(top = 40.dp, bottom = 41.dp)) { content() } } }
         }
         rule.waitForIdle()
         rule.captureScreen("src/test/screenshots/${folder}$name.png")
@@ -172,6 +182,8 @@ abstract class Screens(private val folder: String, private val textSize: Float) 
     private fun library(line: SyncLine = SyncLine.UpToDate(now - 125_000), b: List<LibraryBook>? = books) =
         Library(b, books.filter { it.seriesId != null }.associate { it.seriesId!! to sortTitle(it.seriesName!!) }, line, now, "OK")
 
+    private fun home(name: String, library: Library, measured: String, tab: HomeTab = HomeTab.HOME) =
+        shot(name, measured) { HomeScreen(library, Settings(), tab, Shelf.ALL, Where.ANYWHERE, HomeActions(), now) }
     private fun home(name: String, library: Library, tab: HomeTab = HomeTab.HOME, sort: BookSort = BookSort.RECENT, shelf: Shelf = Shelf.ALL, where: Where = Where.ANYWHERE) =
         shot(name) { HomeScreen(library, Settings(bookSort = sort), tab, shelf, where, HomeActions(), now) }
 
@@ -450,7 +462,7 @@ abstract class Screens(private val folder: String, private val textSize: Float) 
             if (name == "Home") tab.assertIsSelected()
         }
     }
-    @Test fun homeAudioHeard() = home("audio-home-heard", library(b = heard.map { if (it.title == "Slack Water") it.copy(audio = audio(14_500.0, latest = true, title = it.title)) else it }))
+    @Test fun homeAudioHeard() = home("audio-home-heard", library(b = heard.map { if (it.title == "Slack Water") it.copy(audio = audio(14_500.0, latest = true, title = it.title)) else it }), "item-Slack Water")
     @Test fun homeAudioOnly() = home("audio-home-only", library(b = heard.map { if (it.title == "The Drowned Bell") only("The Drowned Bell", "T. Vale", "Bellwether", 9.0, at = 9000.0) else if (it.title == "Slack Water") it.copy(status = ReadStatus.NOT_STARTED) else it }))
     @Test fun homeAudioBooks() = home("audio-books", library(b = heard), HomeTab.BOOKS, BookSort.NEWEST)
     @Test fun homeAudioMenu() {
@@ -462,6 +474,7 @@ abstract class Screens(private val folder: String, private val textSize: Float) 
     @Test fun audioBook() = page("audio-book", heard("Slack Water"))
     @Test fun audioBookApart() = page("audio-book-apart", heard("Slack Water").copy(audio = audio(26_500.0, latest = true, title = "Slack Water")))
     @Test fun audioBookOnly() = page("audio-book-only", heard("The Drowned Bell"))
+    @Test fun audioBookHeard() = shot("audio-book-heard", "item-The Drowned Bell") { BookScreen(only("The Drowned Bell", "T. Vale", at = 30_000.0).copy(description = about), true, BookActions()) }
     @Test fun audioBookGet() = page("audio-book-get", heard("Slack Water").copy(downloaded = false, absent = true, status = ReadStatus.NOT_STARTED, progress = 0.0, audio = audio(here = false, title = "Slack Water")))
     @Test fun audioBookOffline() = page("audio-book-offline", heard("Harbour Songs"), online = false)
     @Test fun audioSeries() = shot("audio-series") { SeriesScreen(shelf(heard, "Bellwether"), true, BookActions()) }
@@ -639,7 +652,7 @@ abstract class Screens(private val folder: String, private val textSize: Float) 
                         true
                     }
                 }, bookmarks = { marks.value },
-            )) { ListenScreen(b, b.audio!!, playing(b.title, at = 100.0), ListeningSettings(), AudioActions(), {}) }
+            ).measured(b.audio!!.itemId)) { ListenScreen(b, b.audio!!, playing(b.title, at = 9_100.0), ListeningSettings(), AudioActions(), {}) }
         }
         rule.onNodeWithContentDescription("Bookmarks").performClick()
         rule.onNodeWithText("01:42").assertIsDisplayed()
@@ -680,13 +693,13 @@ abstract class Screens(private val folder: String, private val textSize: Float) 
     @Test fun voiceOffline() = voice("audio-voice-offline", playing("Slack Water", on = false).copy(trouble = VoiceTrouble.OFFLINE, chapters = emptyList()), "Slack Water")
     @Test fun voiceStrip() {
         val session = codes.noli.sniffreader.data.account.Session.SignedIn(codes.noli.sniffreader.data.account.Account("https://books.example.com", "reader", "x", "d"), expired = false)
-        shot("audio-strip") { MainScreen(MainState(session, library(b = heard), Settings(bookSort = BookSort.NEWEST), now), SignInState(), "1.1.0", true, MainActions(), audio = AudioState(playing())) }
+        shot("audio-strip", "item-The Drowned Bell") { MainScreen(MainState(session, library(b = heard), Settings(bookSort = BookSort.NEWEST), now), SignInState(), "1.1.0", true, MainActions(), audio = AudioState(playing())) }
         rule.onNodeWithContentDescription("Pause").assertWidthIsAtLeast(56.dp).assertHeightIsAtLeast(56.dp)
     }
 
     @Test fun voiceStripPaused() {
         val session = codes.noli.sniffreader.data.account.Session.SignedIn(codes.noli.sniffreader.data.account.Account("https://books.example.com", "reader", "x", "d"), expired = false)
-        shot("audio-strip-paused") { MainScreen(MainState(session, library(b = heard), Settings(bookSort = BookSort.NEWEST), now), SignInState(), "1.1.0", true, MainActions(), audio = AudioState(playing(on = false))) }
+        shot("audio-strip-paused", "item-The Drowned Bell") { MainScreen(MainState(session, library(b = heard), Settings(bookSort = BookSort.NEWEST), now), SignInState(), "1.1.0", true, MainActions(), audio = AudioState(playing(on = false))) }
         rule.onNodeWithContentDescription("Close player").assertWidthIsAtLeast(56.dp).assertHeightIsAtLeast(56.dp)
     }
 

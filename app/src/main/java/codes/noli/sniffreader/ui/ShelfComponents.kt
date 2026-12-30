@@ -17,7 +17,9 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.onFocusEvent
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
@@ -29,14 +31,58 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import codes.noli.sniffreader.domain.LibraryBook
+import codes.noli.sniffreader.domain.Shape
+import codes.noli.sniffreader.domain.Sound
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
 
-/** A fixed shape, independent of the recording. Only the playhead and stroke weight move. */
+/**
+ * How loud a recording is from start to end, or an even line while nobody knows. Pagehound's web page and its other
+ * apps draw the same 96 bars. [playhead]: a line at the exact place, for the player.
+ */
+@Composable
+internal fun BookWaveform(itemId: String, progress: Double, modifier: Modifier = Modifier, playhead: Boolean = false) = key(itemId) {
+    val ui = LocalShelfUi.current
+    val source = ui.waveforms
+    val ref = ui.waveform(itemId)
+    val shape by remember(source) { source.shapes.map { it[itemId] }.distinctUntilChanged() }
+        .collectAsState(source.shapes.value[itemId])
+    if (ref != null) LaunchedEffect(source, ref) { source.load(ref) }
+    SoundBars(shape?.takeIf { !ui.resolved || it.generation == ref?.generation }, progress, modifier, playhead)
+}
+
+@Composable
+private fun SoundBars(shape: Shape?, progress: Double, modifier: Modifier, playhead: Boolean) {
+    val fraction = progress.coerceIn(0.0, 1.0).toFloat()
+    // Only what changes the picture. Without a playhead that's a whole bar.
+    val played = (0 until Sound.BARS).count { it < fraction * Sound.BARS }
+    val mark = fraction.takeIf { playhead }
+    Canvas(modifier.fillMaxWidth().semantics {
+        progressBarRangeInfo = ProgressBarRangeInfo(fraction, 0f..1f)
+    }) {
+        val pitch = size.width / Sound.BARS
+        val bar = pitch * .58f
+        val least = maxOf(bar, 2.dp.toPx())
+        for (i in 0 until Sound.BARS) {
+            val height = ((shape?.bars?.get(i) ?: 0f) * .92f * size.height).coerceAtLeast(least)
+            drawRoundRect(if (i < played) Ink.Black else Ink.Muted,
+                Offset((i + .5f) * pitch - bar / 2, (size.height - height) / 2), Size(bar, height), CornerRadius(bar / 2))
+        }
+        if (mark != null) {
+            val line = 2.dp.toPx()
+            val x = (size.width * mark).coerceIn(line / 2, size.width - line / 2)
+            drawRect(Ink.Black, Offset(x - line / 2, 0f), Size(line, size.height))
+        }
+    }
+}
+
+/** How far an analysis or a conversion is. A fixed shape that has nothing to do with the recording: that's [BookWaveform]. */
 @Composable
 internal fun Waveform(progress: Double, modifier: Modifier = Modifier) {
     val fraction = progress.coerceIn(0.0, 1.0).toFloat()

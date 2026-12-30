@@ -53,7 +53,6 @@ private val unavailable = EditionUi(
     ebookDownload = false, audioDownload = false, canListen = false, canEdit = false, canCollect = false,
     ready = false, tied = false,
 )
-private val loading = ShelfUi(edition = { unavailable })
 
 /** Keep the reader and the library on the same Room projection. Only the host owns navigation. */
 @Composable
@@ -63,6 +62,7 @@ fun rememberShelfUi(
     review: () -> Unit = {},
     openBook: (Long) -> Unit = {},
 ): ShelfUi {
+    val loading = remember(app) { ShelfUi(edition = { unavailable }, waveforms = app.waveforms, resolved = false) }
     val accountSession by app.accounts.session.collectAsStateWithLifecycle(null)
     val session by app.pagehound.session.collectAsStateWithLifecycle(null)
     val account = (accountSession as? Session.SignedIn)?.account ?: return loading
@@ -278,7 +278,7 @@ internal fun remoteAnalysis(
 }
 
 private data class Conditions(
-    val checked: String?, val online: Boolean, val localPlaces: Places, val ended: String?,
+    val synced: Long?, val checked: String?, val online: Boolean, val localPlaces: Places, val ended: String?,
 )
 
 /** The reader asks for the current pair on every page, but never opens the edition picker. */
@@ -310,7 +310,7 @@ private class ShelfBridge(
             val checked = last?.takeIf { session != null }?.let {
                 Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM, FormatStyle.SHORT))
             }
-            Conditions(checked, connected, places, ended)
+            Conditions(last, checked, connected, places, ended)
         }
         val catalog = combine(
             session?.let { dao.observeEntries(it.binding) } ?: flowOf(emptyList()),
@@ -349,6 +349,11 @@ private class ShelfBridge(
             if (book?.text == null) emptyList()
             else alternatives(book, shown.filter { it.audio != null && !it.pair }.sortedBy { it.row.book.sortTitle }, data.pending)
         }
+
+        val connected = state.online && session?.expired == false
+        val waveforms = shown.mapNotNull { it.audio?.takeIf(Edition::hosted) }.mapNotNull { audio ->
+            NativeWaveforms.ref(audio.key, audio.data, connected, state.synced)
+        }.associateBy { it.itemId }
 
         for (book in shown) {
             val id = book.id
@@ -401,6 +406,8 @@ private class ShelfBridge(
             bookmarks = { id -> detail.value = id; bookmarks[id].orEmpty() },
             capture = { id, audio -> books[id]?.let { capture(it, audio) } },
             onRemoveMark = { id, mark -> original[id to mark]?.let { write { app.positions.remove(it) } } },
+            waveform = waveforms::get,
+            waveforms = app.waveforms,
         )
     }
 

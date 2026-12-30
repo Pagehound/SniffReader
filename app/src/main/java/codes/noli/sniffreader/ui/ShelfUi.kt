@@ -6,6 +6,8 @@ import codes.noli.sniffreader.data.pagehound.SharedPair
 import codes.noli.sniffreader.domain.LibraryBook
 import codes.noli.sniffreader.domain.Places
 import codes.noli.sniffreader.domain.Proof
+import codes.noli.sniffreader.domain.WaveformRef
+import codes.noli.sniffreader.domain.Waveforms
 
 /** Presentation state for the selected account. Keep local and server capabilities distinct. */
 data class ShelfUi(
@@ -42,6 +44,13 @@ data class ShelfUi(
     val capture: (bookId: Long, audio: Boolean) -> MarkCapture? = { _, _ -> null },
     val onOpenMark: ((bookId: Long, markId: String) -> Unit)? = null,
     val onRemoveMark: ((bookId: Long, markId: String) -> Unit)? = null,
+    /** Null for a folder's recording, and until Pagehound has measured it. */
+    val waveform: (itemId: String) -> WaveformRef? = { null },
+    val waveforms: Waveforms = Waveforms.None,
+    /** False while the shelf is being read again. What's drawn stays until it's known. */
+    val resolved: Boolean = true,
+    /** The voice while it's on, once a minute like everything else that's drawn of it. Its saved place moves every ten seconds. */
+    val heard: VoiceNow? = null,
 )
 
 data class EditionUi(

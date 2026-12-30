@@ -214,7 +214,9 @@ class PagehoundWorker(context: Context, params: WorkerParameters) : CoroutineWor
         val s = app.pagehound.current() ?: return Result.success()
         val expected = inputData.getString(ACCOUNT)
         if (expected != null && expected != s.binding) return Result.success()
-        return when (app.library.syncHosted(s.binding)) {
+        val result = app.library.syncHosted(s.binding)
+        if (result == SyncResult.OK) app.keeping?.join()
+        return when (result) {
             SyncResult.OFFLINE, SyncResult.FAILED -> if (runAttemptCount < 5) Result.retry() else Result.success()
             else -> Result.success()
         }
@@ -234,7 +236,7 @@ class LookupWorker(context: Context, params: WorkerParameters) : CoroutineWorker
 }
 
 class AudioWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
-    override suspend fun doWork(): Result = (if (app.sounds.download(inputData.getString(ACCOUNT)!!, attempt = runAttemptCount + 1) == AudioResult.RETRY) Result.retry() else Result.success()).also { app.ahead.look(); app.queueMaps() }
+    override suspend fun doWork(): Result = (if (app.sounds.download(inputData.getString(ACCOUNT)!!, attempt = runAttemptCount + 1) == AudioResult.RETRY) Result.retry() else Result.success()).also { app.ahead.look(); app.queueMaps(); app.waveforms.keep() }
 }
 
 class TogetherWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
