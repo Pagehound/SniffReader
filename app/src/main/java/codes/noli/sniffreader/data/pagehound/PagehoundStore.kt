@@ -34,7 +34,8 @@ class PagehoundStore(private val db: SniffDb, private val client: PagehoundClien
             // A delta can omit an unchanged edition after a server downgrade. Recheck
             // progress support on both live editions before replay, including lost receipts.
             if (dao.pending(s.binding).any { it.kind == "progress" && it.error == null }) return@withTransaction null
-            dao.snapshot(s.binding)?.let { old ->
+            // Blank after an upgrade that has to see every edition again.
+            dao.snapshot(s.binding)?.takeIf { it.snapshot.isNotBlank() }?.let { old ->
                 val libraries = old.librariesFor(s) ?: return@let null
                 PagehoundCatalog(old.snapshot, libraries, dao.entries(s.binding).map { it.confirmed })
             }

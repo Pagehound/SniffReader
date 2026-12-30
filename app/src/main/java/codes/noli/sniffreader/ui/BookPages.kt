@@ -685,6 +685,7 @@ internal fun LeadBook(
 @Composable
 private fun PlaceSummary(book: LibraryBook, textOnly: Boolean = false) {
     val audio = book.audio.takeUnless { textOnly }
+    val now = LocalShelfUi.current.heard?.takeIf { it.itemId == audio?.itemId }
     val voice = audio != null && (audio.latest || !book.hasText || book.pageProgress == 0.0 && audio.heard)
     Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
         when {
@@ -692,10 +693,11 @@ private fun PlaceSummary(book: LibraryBook, textOnly: Boolean = false) {
             book.status == ReadStatus.NOT_STARTED -> Label(seriesLine(book) ?: "Not started", Type.strong, lines = 1)
             voice -> {
                 audio.chapter?.let { Label(shortChapter(it), Type.strong, lines = 1) }
-                Waveform(audio.progress, Modifier.padding(vertical = 6.dp).height(44.dp))
+                val progress = now?.progress ?: audio.progress
+                BookWaveform(audio.itemId, progress, Modifier.padding(vertical = 6.dp).height(44.dp))
                 Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
-                    Label(percent(audio.progress), Type.strong)
-                    Label("${AudioRules.duration(audio.seconds - (audio.at ?: 0.0))} left", Type.quiet)
+                    Label(percent(progress), Type.strong)
+                    Label("${AudioRules.duration(audio.seconds - (now?.shown ?: audio.at ?: 0.0))} left", Type.quiet)
                 }
             }
             else -> {

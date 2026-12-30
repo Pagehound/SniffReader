@@ -46,6 +46,7 @@ class NativeCatalog(
         set(value) { shelves.store = value }
     var covers: Covers? = null
     var removeMap: suspend (Account, Long) -> Unit = { _, _ -> }
+    var removeWaveforms: (Account, Long) -> Unit = { _, _ -> }
 
     /** Called inside install, before the mapping switches. No network calls in the transaction. */
     suspend fun project(account: Account, s: PagehoundSession, entries: List<PagehoundEntry>, collections: List<JsonObject>? = null) {
@@ -77,6 +78,7 @@ class NativeCatalog(
         val dropMaps = mutableSetOf<Long>()
         val dropFiles = mutableSetOf<Long>()
         val dropArt = mutableSetOf<Long>()
+        val dropWaveforms = mutableSetOf<Long>()
         val now = System.currentTimeMillis()
         val names = SeriesNames(emptyMap())
         // Grant loss removes the catalog record. The reader's own Get/Remove choice and recency survive a regrant.
@@ -103,6 +105,7 @@ class NativeCatalog(
             val sameArt = !replaced && (previousData == null || previousData.str("cover") == edition.cover &&
                 previousData["audienceRevision"] == edition.data["audienceRevision"])
             if (!sameArt) dropArt.add(e.bookId)
+            if (edition.audio && replaced) dropWaveforms.add(e.bookId)
             val lostDownload = !allowed && old != null && (previousData?.bool("canDownload") == true ||
                 old.epubFile != null || old.downloadState != DownloadState.ABSENT)
             if (!edition.audio && (replaced || lostDownload)) {
@@ -182,6 +185,7 @@ class NativeCatalog(
         for (id in dropMaps) removeMap(account, id)
         for (id in dropFiles) files.deleteEpub(account, id)
         for (id in dropArt) files.removeCatalogCovers(account, id)
+        for (id in dropWaveforms) removeWaveforms(account, id)
         for (entry in missing) removeFiles(account, entry.bookId)
     }
 
@@ -204,7 +208,7 @@ class NativeCatalog(
     }
 
     private fun removeFiles(account: Account, id: Long) {
-        if (id > 0) files.deleteEpub(account, id)
+        if (id > 0) files.deleteEpub(account, id) else removeWaveforms(account, id)
         files.removeCatalogCovers(account, id)
     }
 

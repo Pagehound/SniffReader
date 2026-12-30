@@ -43,6 +43,8 @@ class PagehoundLibrary(
     private val lock = Mutex()
     private val checked = MutableStateFlow<Long?>(null)
     val lastSync: Flow<Long?> get() = checked
+    /** After the lock is free again, so signing out never waits for what this begins. */
+    var synced: () -> Unit = {}
     // A full walk can expire between pages while an analysis advances. Fetch current
     // changes from the last committed catalog for both comparison and confirmation.
     val retainedPlaces = RetainedPlaces(db, accounts, client, importer, queue, lock, store::catalog) {
@@ -155,7 +157,7 @@ class PagehoundLibrary(
     }
 
     suspend fun sync(binding: String): SyncResult = withContext(Dispatchers.IO) {
-        lock.withLock {
+        val result = lock.withLock {
             val s = client.current()?.takeIf { it.binding == binding } ?: return@withLock SyncResult.SIGNED_OUT
             if (s.expired) return@withLock SyncResult.SIGN_IN_AGAIN
             if (dao.journal(binding) != null) return@withLock SyncResult.PARTLY
@@ -192,6 +194,8 @@ class PagehoundLibrary(
                 SyncResult.FAILED
             }
         }
+        if (result == SyncResult.OK) synced()
+        result
     }
 
     internal suspend fun removePreviousEpub(account: Account, shown: BookEntity): Boolean =

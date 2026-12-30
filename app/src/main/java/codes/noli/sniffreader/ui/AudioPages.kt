@@ -247,6 +247,7 @@ internal fun CheckAudioFolder(folder: AudioFolderInfo?, actions: AudioActions) {
 
 /** What the voice is doing, in words. They change once a minute, and with them everything that's drawn. */
 class VoiceNow(p: Playing, speed: Float) {
+    val itemId = p.itemId
     val on = p.on
     val shown = p.at
     val bookLeft = "${AudioRules.duration((p.length - p.at).coerceAtLeast(0.0) / speed)} left"
@@ -281,17 +282,19 @@ internal class VoiceSample(p: Playing, speed: Float, now: Long = android.os.Syst
 
 /** At the bottom of every page of the library. */
 @Composable
-fun VoiceStrip(playing: Playing, speed: Float, onToggle: () -> Unit, onClose: (() -> Unit)? = null, onOpen: () -> Unit) {
-    val v = rememberVoice(playing, speed)
+fun VoiceStrip(playing: Playing, speed: Float, onToggle: () -> Unit, onClose: (() -> Unit)? = null, v: VoiceNow = rememberVoice(playing, speed), onOpen: () -> Unit) {
     Column(Modifier.background(Ink.White)) {
         Edge()
         Row(Modifier.fillMaxWidth().height(64.dp).clickable(role = Role.Button, onClickLabel = "Open the audiobook", onClick = onOpen).padding(end = 16.dp), verticalAlignment = Alignment.CenterVertically) {
             GlyphButton(if (v.on) Glyph.PAUSE else Glyph.PLAY, if (v.on) "Pause" else "Play", onToggle, Modifier.width(72.dp))
             Column(Modifier.weight(1f).padding(end = 16.dp)) {
-                Label(playing.title + v.chapter?.let { ", ${shortChapter(it)}" }.orEmpty(), lines = 1)
-                Waveform(v.progress, Modifier.padding(top = 4.dp).height(22.dp))
+                // The waveform runs under both, or its bars have no room on a phone.
+                Row {
+                    Label(playing.title + v.chapter?.let { ", ${shortChapter(it)}" }.orEmpty(), modifier = Modifier.weight(1f), lines = 1)
+                    Label(v.left, Type.strong, Modifier.padding(start = 12.dp), lines = 1)
+                }
+                BookWaveform(playing.itemId, v.progress, Modifier.padding(top = 4.dp).height(22.dp), playhead = true)
             }
-            Label(v.left, Type.strong, Modifier.padding(end = 12.dp), lines = 1)
             if (!v.on && onClose != null) GlyphButton(Glyph.CLOSE, "Close player", onClose)
             else GlyphMark(Glyph.UP, 26.dp)
         }
@@ -449,7 +452,7 @@ private fun PlayerTransport(
             Label(v.chapter ?: "Chapters", Type.strong, Modifier.weight(1f, fill = false), lines = 2, align = TextAlign.Center)
             GlyphMark(Glyph.FORWARD, 24.dp)
         }
-        Waveform(v.progress, Modifier.height(if (narrow) 48.dp else 64.dp))
+        BookWaveform(playing.itemId, v.progress, Modifier.height(if (narrow) 48.dp else 64.dp), playhead = true)
         Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), Arrangement.SpaceBetween) {
             Label(elapsed(v.shown), Type.strong)
             Label(v.bookLeft, Type.quiet)

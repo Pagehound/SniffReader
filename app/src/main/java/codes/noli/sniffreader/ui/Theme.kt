@@ -28,10 +28,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import codes.noli.sniffreader.R
 
-/** Three inks. Light grays disappear on e-ink, so there are none. */
+/** Three inks, and a middle gray for the part of a waveform that's still to come. Light grays disappear on e-ink, so there are none. */
 object Ink {
     val Black = Color(0xFF000000)
     val Gray = Color(0xFF4A4A4A)
+    /** Halfway on a panel with 16 grays. Bars as thin as these look black in [Gray]. Never for words. */
+    val Muted = Color(0xFF777777)
     val White = Color(0xFFFFFFFF)
 }
 

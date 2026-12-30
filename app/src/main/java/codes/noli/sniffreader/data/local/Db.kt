@@ -720,10 +720,14 @@ interface AudioDao {
     RecordingEntity::class, ListeningStateEntity::class, TieEntity::class, HeardEntity::class, AudioMetaEntity::class,
     PagehoundCounter::class, PagehoundJournal::class, PagehoundSnapshot::class, PagehoundEntry::class,
     PagehoundChange::class, LocalPreferences::class],
-    version = 12, autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3, spec = SniffDb.TagsArrive::class), AutoMigration(from = 3, to = 4), AutoMigration(from = 4, to = 5), AutoMigration(from = 5, to = 6), AutoMigration(from = 6, to = 7), AutoMigration(from = 7, to = 8), AutoMigration(from = 8, to = 9), AutoMigration(from = 9, to = 10), AutoMigration(from = 10, to = 11), AutoMigration(from = 11, to = 12)])
+    version = 13, autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3, spec = SniffDb.TagsArrive::class), AutoMigration(from = 3, to = 4), AutoMigration(from = 4, to = 5), AutoMigration(from = 5, to = 6), AutoMigration(from = 6, to = 7), AutoMigration(from = 7, to = 8), AutoMigration(from = 8, to = 9), AutoMigration(from = 9, to = 10), AutoMigration(from = 10, to = 11), AutoMigration(from = 11, to = 12), AutoMigration(from = 12, to = 13, spec = SniffDb.WaveformsArrive::class)])
 abstract class SniffDb : RoomDatabase() {
     /** The next sync asks about every book again, or the tags would take a day. */
     class TagsArrive : AutoMigrationSpec { override fun onPostMigrate(db: SupportSQLiteDatabase) = db.execSQL("UPDATE books SET detailsAt = NULL") }
+
+    /** The next sync reads the whole catalog once. Waveforms that were ready before this version never come as a change.
+     * The row stays, with the libraries and the time of the last sync. */
+    class WaveformsArrive : AutoMigrationSpec { override fun onPostMigrate(db: SupportSQLiteDatabase) = db.execSQL("UPDATE pagehound_snapshot SET snapshot = ''") }
 
     abstract fun library(): LibraryDao
     abstract fun audio(): AudioDao

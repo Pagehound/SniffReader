@@ -197,7 +197,10 @@ fun MainScreen(state: MainState, signIn: SignInState, version: String, refreshAv
     val scope = rememberCoroutineScope()
     val bridge = if (app == null) LocalShelfUi.current else rememberShelfUi(app, review = { go("review") }, openBook = { go("book $it") })
     val capable = ph != null && ph.privateLibrariesEnabled
+    // One minute hand for the player's strip and the book's own card.
+    val voice = audio.playing?.let { rememberVoice(it, state.settings.listening.speed) }
     val ui = bridge.copy(
+        heard = voice?.takeIf { it.on },
         scope = if (capable) audience else LibraryScope.ALL,
         onScope = if (capable) ({ audience = it }) else null,
         branchLabel = branch.value?.let { bridge.sharedLibraries[it] ?: "Unavailable" },
@@ -341,7 +344,7 @@ fun MainScreen(state: MainState, signIn: SignInState, version: String, refreshAv
     }
     @Composable fun playerStrip() {
         if (strip != null) VoiceStrip(strip, state.settings.listening.speed,
-            { if (!strip.on && strip.question != null) toVoice(strip.bookId) else actions.audio.onToggle() }, actions.audio.onClose) { toVoice(strip.bookId) }
+            { if (!strip.on && strip.question != null) toVoice(strip.bookId) else actions.audio.onToggle() }, actions.audio.onClose, checkNotNull(voice)) { toVoice(strip.bookId) }
     }
     AlongHost(ui, { id -> books.firstOrNull { it.bookId == id } }, top) {
     Column(Modifier.fillMaxSize()) { Box(Modifier.weight(1f)) {

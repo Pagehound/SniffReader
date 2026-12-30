@@ -187,7 +187,11 @@ class PrivateLibrariesTest {
         assertEquals(SyncResult.FAILED, h.library.sync())
         assertEquals(SyncLine.PagehoundFailed, h.library.library.first().line)
         intercept = { null }
+        // What a sync begins finds the lock free, so it can never hold up a sign-out.
+        var free = false
+        library.synced = { free = runBlocking { kotlinx.coroutines.withTimeoutOrNull(5_000) { library.recover(); true } } == true }
         assertEquals(SyncResult.OK, h.library.syncHosted(old.binding))
+        assertTrue(free)
         assertEquals(SyncLine.FolderUnreadable, h.library.library.first().line)
 
         // A second failed request shouldn't hide a retry in progress or a full disk.
