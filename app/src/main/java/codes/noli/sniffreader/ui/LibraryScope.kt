@@ -7,10 +7,15 @@ import codes.noli.sniffreader.data.local.BookWithState
 import codes.noli.sniffreader.data.local.DownloadState
 import codes.noli.sniffreader.data.local.SeriesEntity
 import codes.noli.sniffreader.data.pagehound.PAGEHOUND_IDS
+import codes.noli.sniffreader.domain.BookFormat
 import codes.noli.sniffreader.domain.LibraryBook
+import codes.noli.sniffreader.domain.ReadStatus
 import codes.noli.sniffreader.domain.SeriesNames
 import codes.noli.sniffreader.domain.SeriesRules
+import codes.noli.sniffreader.domain.Shelf
 import codes.noli.sniffreader.domain.Shelves
+import codes.noli.sniffreader.domain.Where
+import codes.noli.sniffreader.domain.of
 import codes.noli.sniffreader.domain.sortTitle
 
 enum class LibraryScope(val label: String) { ALL("All books"), SHARED("Shared"), PRIVATE("Private") }
@@ -18,8 +23,54 @@ enum class LibraryScope(val label: String) { ALL("All books"), SHARED("Shared"),
 data class HostedFormat(
     val item: String, val library: String, val isPrivate: Boolean, val revision: Long,
     val collections: Set<Long> = emptySet(), val actions: List<String> = emptyList(),
-    val generation: String = "",
+    val generation: String = "", val libraryId: String = library,
 )
+
+/** Library counts each visible pair once. Never put this presentation status on an open edition. */
+private fun LibraryBook.forLibrary(): LibraryBook {
+    val summary = when {
+        status == ReadStatus.FINISHED || audio?.status == ReadStatus.FINISHED -> ReadStatus.FINISHED
+        status == ReadStatus.READING || (audio?.at ?: 0.0) > 0 ||
+            locator != null || pageProgress > 0 -> ReadStatus.READING
+        else -> ReadStatus.NOT_STARTED
+    }
+    return if (status == summary) this else copy(status = summary)
+}
+
+/** On Home an unfinished edition can still be resumed after the other one was finished. */
+internal fun LibraryBook.forHome(info: EditionUi): LibraryBook {
+    if (!hasText || audio == null) return this
+    return when {
+        status == ReadStatus.FINISHED && audio.heard -> copy(status = ReadStatus.READING,
+            lastOpenedAt = audio.lastListenedAt, progress = audio.progress, audio = audio.copy(latest = true))
+        audio.status == ReadStatus.FINISHED && status == ReadStatus.READING ->
+            copy(lastOpenedAt = if (info.textOnly != null) info.textOnly.lastOpenedAt else lastOpenedAt,
+                audio = audio.copy(latest = false))
+        audio.status == ReadStatus.FINISHED -> forLibrary()
+        else -> this
+    }
+}
+
+/** Apply storage to the scoped editions before grouping, so a local download stays visible. */
+internal fun Library.filteredTitles(
+    ui: ShelfUi, source: String?, where: Where, shelf: Shelf, format: BookFormat,
+    members: List<LibraryBook> = books.orEmpty(),
+): List<LibraryBook> {
+    val selected = if (source == null) members else members.filter {
+        val info = ui.filterEdition(it.bookId)
+        it.hasText && source == info.ebookSource || it.audio != null && source == info.audioSource
+    }
+    val visible = if (selected === books && where == Where.ANYWHERE) titles
+        else copies.titles(where.of(selected))
+    return shelf.of(visible.filter(format::matches).map { it.forLibrary() })
+}
+
+/** Keep the collection even when no books match its current filters. */
+internal fun Library.filteredCollections(
+    ui: ShelfUi, source: String?, where: Where, shelf: Shelf, format: BookFormat,
+) = collections.map { collection ->
+    collection.copy(books = filteredTitles(ui, source, where, shelf, format, collection.books))
+}
 
 /** The display id still opens the real pair. Only the visible format contributes to browsing. */
 internal fun BookWithState.splitFormats(online: Boolean): Pair<LibraryBook, LibraryBook> {
@@ -54,6 +105,15 @@ internal fun Library.shareableSeries(name: String, ui: ShelfUi): List<HostedForm
 
 internal fun Library.scoped(ui: ShelfUi, branch: String? = null): Library {
     if (books == null) return this
+    if (branch != null && branch !in ui.sharedLibraries)
+        return copy(books = emptyList(), collections = collections.map { it.copy(books = emptyList()) })
+    if (ui.onScope == null && branch != null) {
+        val selected = books.filter { ui.filterEdition(it.bookId).libraryId == branch }
+        val ids = selected.mapTo(mutableSetOf()) { it.bookId }
+        return copy(books = selected, collections = collections.map { shelf ->
+            shelf.copy(books = shelf.books.filter { it.bookId in ids })
+        })
+    }
     if (ui.scope == LibraryScope.ALL && branch == null) {
         if (ui.onScope == null) return this
         // Only group matching identities returned to this reader. Never assign another edition's
@@ -84,7 +144,7 @@ internal fun Library.scoped(ui: ShelfUi, branch: String? = null): Library {
     fun include(format: HostedFormat?, hosted: Boolean): Boolean = when {
         !hosted -> branch == null
         format == null -> false
-        branch != null && branch != format.library -> false
+        branch != null && (format.isPrivate || branch != format.libraryId) -> false
         ui.scope == LibraryScope.ALL -> true
         else -> format.isPrivate == (ui.scope == LibraryScope.PRIVATE)
     }

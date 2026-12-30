@@ -43,11 +43,13 @@ data class ListeningGet(val row: Int, val state: ListeningState, val push: Boole
 data class ListeningPatch(val seconds: Double?, val finished: Boolean?, val at: Long? = null)
 
 object ListeningRules {
-    /** The server takes the last 10 seconds for the end, so here it's the same. Otherwise a pause in the credits would look like a change by another device. */
+    /** Pagehound counts the last ten seconds, including the boundary. Short
+     * recordings finish only at their actual duration. */
     const val END = 10.0
-    fun isEnd(seconds: Double, length: Double) = length > 0 && (seconds >= length || length > END && length - seconds < END)
+    private const val SHORT = 15.0
+    fun isEnd(seconds: Double, length: Double) = length > 0 && (seconds >= length || length > SHORT && length - seconds <= END)
     /** As far as she can jump. Only hearing it finishes a recording. */
-    fun lastJump(length: Double) = (length - if (length > END) END + .5 else 1.0).coerceAtLeast(0.0)
+    fun lastJump(length: Double) = (length - if (length > SHORT) END + .5 else 1.0).coerceAtLeast(0.0)
 
     /** If either is finished both have to be, whatever their time. */
     private fun same(aSeconds: Double, aFinished: Boolean, b: ServerListening) = if (aFinished || b.finished) aFinished == b.finished else abs(aSeconds - b.seconds) <= 1
@@ -95,14 +97,18 @@ object ListeningRules {
 
     /** The voice is at [seconds] of [length]. */
     fun heard(s: ListeningState, seconds: Double, length: Double, now: Long): ListeningState {
-        if (isEnd(seconds, length)) return if (s.status == ReadStatus.FINISHED) s else finish(s, length, now, explicit = false)
+        if (isEnd(seconds, length)) return if (s.status == ReadStatus.FINISHED && isEnd(s.seconds ?: 0.0, length)) s
+            else finish(s, length, now, explicit = false)
+        if (s.status == ReadStatus.FINISHED && (s.seconds ?: 0.0) == seconds) return s
         if (s.seconds == seconds && s.status == ReadStatus.READING) return if (s.onlyFollowed || s.backdate) s.copy(onlyFollowed = false, backdate = false) else s // From here on it's hers.
         return s.copy(seconds = seconds, status = ReadStatus.READING, wasFinished = s.isDone, dirty = true, onlyFollowed = false, backdate = false,
             localRevision = s.localRevision + 1, lastListenedAt = now)
     }
 
-    /** Where a start begins. One that's over begins again. */
-    fun begin(s: ListeningState, length: Double) = (if (s.status == ReadStatus.FINISHED) 0.0 else s.seconds ?: 0.0).coerceIn(0.0, (length - 1).coerceAtLeast(0.0))
+    /** Completion is independent of position. Replay the credits from the beginning,
+     * even if this recording was marked unfinished after the natural end. */
+    fun begin(s: ListeningState, length: Double) =
+        (s.seconds ?: 0.0).takeUnless { isEnd(it, length) }?.coerceIn(0.0, length.coerceAtLeast(0.0)) ?: 0.0
 
     /** She starts the voice at [seconds]. Nothing has been heard yet, but from here on it's hers, whoever put it there. */
     fun started(s: ListeningState, seconds: Double, now: Long) = s.copy(startedAt = seconds, lastListenedAt = now, onlyFollowed = false, backdate = false)

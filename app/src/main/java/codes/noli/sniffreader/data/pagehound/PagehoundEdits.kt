@@ -11,7 +11,7 @@ import kotlinx.serialization.json.put
 internal val String.resource: String
     get() = when (this) {
         "bookmark", "unbookmark" -> "bookmarks"
-        "place", "import", "resolve" -> "place"
+        "place", "progress", "import", "resolve" -> "place"
         "join", "separate" -> "pair"
         else -> this
     }
@@ -64,14 +64,30 @@ internal fun PagehoundChange.checkEdition(entries: Map<String, PagehoundEntry>):
     if (targets.isEmpty()) return null
     if (targets.any { it !in entries }) return "An edition is no longer available."
     val json = entries.getValue(item).confirmed
+    if (kind == "progress") {
+        if (targets.any { !entries.getValue(it).confirmed.supportsProgress() })
+            return "This version of Pagehound can’t change progress by edition."
+        val mate = entries[other]?.confirmed
+        if (other.orEmpty() != json.str("pair") || json.revision("pair") != body.long("pairRevision") ||
+            mate != null && (mate.str("pair") != item || mate.str("kind") == json.str("kind")))
+            return "The paired edition has changed."
+        if (body.str("action") !in setOf("finish", "unfinished", "reset") ||
+            body["both"] !in setOf(JsonPrimitive(true), JsonPrimitive(false)) ||
+            body.bool("both") && other == null) return "Check the selected editions."
+    }
     if (kind.affectsAudience && (json["audienceRevision"] != body["audienceRevision"] ||
         other != null && entries.getValue(other).confirmed["audienceRevision"] != body["otherAudienceRevision"])) {
         return "The library changed. Review this edition before editing again."
     }
     if (kind == "analysis" && other != null) {
         val companion = entries.getValue(other).confirmed
-        if ((json.str("visibility") == "private" || companion.str("visibility") == "private") &&
-            (!json.bool("canAnalyze") || !companion.bool("canAnalyze"))) return "Analysis is no longer allowed."
+        val manage = json.bool("canAnalyze") && companion.bool("canAnalyze")
+        if (body.str("action") == "cancel") {
+            // The job may have stopped before a lost receipt is replayed.
+            if (!attempted && !(json.obj("analysis")?.cancelPermission() ?: manage))
+                return "You can no longer cancel this analysis."
+        } else if (!manage && (json.str("visibility") == "private" || companion.str("visibility") == "private"))
+            return "Analysis is no longer allowed."
     }
     if (kind == "metadata" && !json.bool("canEditMetadata")) return "Editing is no longer allowed."
     if (json.str("generation") != body.str("generation")) return "This edition has changed."
@@ -105,14 +121,31 @@ internal fun PagehoundChange.checkTarget(entries: Map<String, PagehoundEntry>): 
     if (targets.isEmpty()) return null
     checkEdition(entries)?.let { return it }
     val json = entries.getValue(item).confirmed
+    if (kind == "progress") {
+        if (targets.any { entries.getValue(it).confirmed.let { row ->
+                row.bool("migrationHeld") || row.objects("held").isNotEmpty()
+            } }) return "Review the saved places first."
+        val mate = entries[other]?.confirmed
+        if (json.revision("place") != body.long("base") ||
+            mate != null && mate.revision("place") != body.long("otherBase"))
+            return "One of these places has changed."
+    }
     if (kind == "place" && (body.str("action") == "restore" || "_follow" in body || "_parent" in body || body.bool("consent")) && !samePlaces(entries))
         return "One of these places has changed."
     if (kind in setOf("place", "import", "rating", "analysis", "follow") && other != null &&
         "pairRevision" in body && body.long("pairRevision") != json.long("pairRevision")) {
         return "The paired edition has changed."
     }
-    if (kind == "analysis" && body.str("job") != json.obj("analysis")?.str("id").orEmpty()) {
-        return "The analysis job has changed."
+    if (kind == "analysis") {
+        val job = json.obj("analysis")
+        if (body.str("job") != job?.str("id").orEmpty()) return "The analysis job has changed."
+        if (body.str("action") == "cancel") {
+            // A legacy start receipt can supply only the new job ID and revision. The
+            // manager fallback above still applies, and the server checks the state.
+            if (job == null || job.str("id").isBlank() || job.long("revision") != body.long("base") ||
+                ("state" in job || "canCancel" in job) && job.str("state") !in cancellableStates)
+                return "The analysis job has changed."
+        }
     }
     if (kind in setOf("rating", "analysis", "place", "import", "follow") && other.orEmpty() != json.str("pair")) {
         return "The paired edition has changed."
@@ -236,6 +269,34 @@ internal fun JsonObject.applyChange(
                 })
             }
         }
+        "progress" -> return patch {
+            val reset = body.str("action") == "reset"
+            if (receipt != null && "tied" in receipt) put("tied", receipt.bool("tied"))
+            else if (reset) put("tied", false)
+            if (!first && !body.bool("both")) return@patch
+            val place = obj("place") ?: invalidReply()
+            val confirmed = receipt?.obj(if (first) "place" else "otherPlace")
+            receipt?.get(if (first) "previous" else "otherPrevious")?.let { put("previous", it) }
+            val changed = when {
+                confirmed != null -> confirmed
+                reset -> buildJsonObject {
+                    if (str("kind") == "audio") put("seconds", 0.0)
+                    else { put("spine", 0); put("paragraph", 0) }
+                    put("anchor", buildJsonObject { put("generation", this@applyChange.str("generation")); put("reset", true) })
+                    put("revision", place.long("revision"))
+                    put("finished", false)
+                }
+                else -> place.patch {
+                    val finish = body.str("action") == "finish"
+                    put("finished", finish)
+                    put("manual", finish)
+                }
+            }
+            put("place", changed.patch {
+                if (receipt == null) { put("pending", true); put("_progress", true) }
+                revision?.let { put("revision", it) }
+            })
+        }
         "place", "import", "resolve" -> return patch {
             if (operation.kind == "import") {
                 if (receipt != null) put("migrationHeld", body.bool("hold"))
@@ -280,7 +341,7 @@ internal fun JsonObject.applyChange(
             } else if (!first && receipt != null && confirmed == null && revision != null) {
                 put("place", place.patch { put("revision", revision); put("updated", 0) })
             } else if (first || confirmed != null) {
-                put("place", confirmed ?: place.patch {
+                put("place", confirmed ?: JsonObject(place - "manual" - "_progress").patch {
                     // A revision-only receipt says nothing about the new server timestamp.
                     if (receipt != null) put("updated", 0)
                     if (operation.kind == "place" && receipt == null) {
@@ -313,7 +374,7 @@ internal fun Map<String, PagehoundEntry>.overlay(
         val canFollow = previews && edits.none { op ->
             when (op.kind.resource) {
                 "follow", "pair" -> true
-                "place" -> op.error != null || op.kind != "place" || !op.samePlaces(this) ||
+                "place" -> op.error != null || op.kind != "progress" && (op.kind != "place" || !op.samePlaces(this) ||
                     op.targets.any { item ->
                         val json = getValue(item).confirmed
                         val fields = op.body
@@ -321,13 +382,16 @@ internal fun Map<String, PagehoundEntry>.overlay(
                         val allowed = json.str("follow") == "together" || fields.bool("consent") && json.str("follow") == "ask"
                         !json.bool("canDownload") || json.bool("migrationHeld") || json.objects("held").isNotEmpty() ||
                             follow != null && (!allowed || follow.bool("requiresTie") && !json.bool("tied"))
-                    }
+                    })
                 else -> false
             }
         }
         var visible = original
         for (change in edits) {
             if (change.error != null && change.kind != "place") continue
+            // An attempted write may have an outstanding receipt. Never project a stale
+            // reset over a newer remote place while awaiting the idempotent replay.
+            if (change.kind == "progress" && change.checkTarget(this) != null) continue
             // Preserve a stale restoration as a review candidate only. Never move its
             // companion over a newer revision when installing a fresh catalog.
             if (change.body.str("action") == "restore" && (change.error != null || !change.samePlaces(this))) continue

@@ -11,6 +11,7 @@ import codes.noli.sniffreader.data.local.RecordingEntity
 import codes.noli.sniffreader.data.local.TieEntity
 import codes.noli.sniffreader.data.pagehound.NativePositions
 import codes.noli.sniffreader.data.pagehound.PAGEHOUND_IDS
+import codes.noli.sniffreader.data.pagehound.ProgressCheckpoint
 import codes.noli.sniffreader.data.remote.AbsClient
 import codes.noli.sniffreader.data.remote.ServerException
 import codes.noli.sniffreader.domain.ListeningGet
@@ -84,7 +85,11 @@ class ListeningSync(
     }
 
     /** Read, change and save with nothing in between. Null, and nothing changes, when the account or the recording is gone. */
-    internal suspend fun change(account: Account, itemId: String, unties: () -> Boolean = { false }, /** With the lock held. */ first: suspend () -> Unit = {}, action: String? = null, how: (ListeningState) -> ListeningState): ListeningState? = withContext(NonCancellable) {
+    internal suspend fun change(
+        account: Account, itemId: String, unties: () -> Boolean = { false },
+        /** With the lock held. */ first: suspend () -> Unit = {}, action: String? = null,
+        checkpoint: ProgressCheckpoint? = null, how: (ListeningState) -> ListeningState,
+    ): ListeningState? = withContext(NonCancellable) {
         locked(itemId) {
             if (!accounts.isSameLibrary(account) || dao.recording(account.key, itemId) == null) return@locked null
             suspend fun apply(): ListeningState {
@@ -93,7 +98,9 @@ class ListeningSync(
                 return how(before).also { if (it != before) save(account.key, itemId, it, unties(), action) }
             }
             val positions = native
-            if (positions != null && itemId.startsWith("ph:")) positions.transaction { apply() } else apply()
+            if (positions != null && (checkpoint != null || itemId.startsWith("ph:"))) positions.transaction {
+                if (checkpoint != null) checkpoint.record(positions) { apply() } else apply()
+            } else apply()
         }
     }
 
@@ -122,7 +129,12 @@ class ListeningSync(
      * The voice is at [seconds]. Null, and it doesn't count, when something else has changed the place since [revision]:
      * her mark, an answer, a place from the server. Then the player is wrong, not the place.
      */
-    suspend fun heard(itemId: String, seconds: Double, revision: Long): ListeningState? {
+    suspend fun heard(itemId: String, seconds: Double, revision: Long): ListeningState? =
+        heard(itemId, seconds, revision, null)
+
+    internal suspend fun heard(
+        itemId: String, seconds: Double, revision: Long, checkpoint: ProgressCheckpoint?,
+    ): ListeningState? {
         if (!seconds.isFinite() || seconds < 0) return null
         val account = accounts.current() ?: return null
         val r = dao.recording(account.key, itemId) ?: return null
@@ -132,9 +144,11 @@ class ListeningSync(
         val ending = ListeningRules.isEnd(seconds, r.seconds)
         // Pagehound decides whether a natural completion may move the other edition.
         val after = if (native != null && (itemId.startsWith("ph:") || r.bookId >= PAGEHOUND_IDS)) {
-            change(account, itemId, action = if (ending) "complete" else "listen", how = how)
-        } else if (ending) finishing(account, itemId, how, notes = { true }) { book, audio -> progress.markFinished(book, now(), audio) }
-        else change(account, itemId, how = how)
+            change(account, itemId, action = if (ending) "complete" else "listen", checkpoint = checkpoint, how = how)
+        } else if (ending) finishing(account, itemId, how, notes = { true }, checkpoint = checkpoint) { book, audio ->
+            progress.markFinished(book, now(), audio)
+        }
+        else change(account, itemId, checkpoint = checkpoint, how = how)
         return after?.takeIf { counts }
     }
 
@@ -142,8 +156,13 @@ class ListeningSync(
      * A change that may finish the recording, and its book with it: both are saved or neither, or a crash in between
      * would leave the book unread for good. [page] says how the book is finished, and isn't asked if nothing is.
      */
-    private suspend fun finishing(account: Account, itemId: String, how: (ListeningState) -> ListeningState, /** Is the page noted first? She may have fallen asleep. Asked with the locks held. */ notes: () -> Boolean = { false }, unties: () -> Boolean = { false }, first: suspend () -> Unit = {}, page: suspend (bookId: Long, ProgressSync.Alongside) -> Unit): ListeningState? {
-        if (!finishes()) return change(account, itemId, unties, first, how = how)
+    private suspend fun finishing(
+        account: Account, itemId: String, how: (ListeningState) -> ListeningState,
+        /** Is the page noted first? She may have fallen asleep. Asked with the locks held. */
+        notes: () -> Boolean = { false }, unties: () -> Boolean = { false }, first: suspend () -> Unit = {},
+        checkpoint: ProgressCheckpoint? = null, page: suspend (bookId: Long, ProgressSync.Alongside) -> Unit,
+    ): ListeningState? {
+        if (!finishes()) return change(account, itemId, unties, first, checkpoint = checkpoint, how = how)
         while (true) {
             val book = dao.recording(account.key, itemId)?.bookId ?: return null
             var next = ListeningState()
@@ -155,12 +174,21 @@ class ListeningSync(
                 if (!accounts.isSameLibrary(account) || r == null) return null
                 if (r.bookId != book) { elsewhere = true; return null }
                 looked = true
-                first()
-                val before = state(account.key, itemId)
-                next = how(before)
-                val finished = if (next.status == ReadStatus.FINISHED && before.status != ReadStatus.FINISHED) both() else null
-                if (finished == null && next != before) save(account.key, itemId, next, unties())
-                after = next // Not before it's saved.
+                var finished: ProgressState? = null
+                suspend fun finish(): ListeningState {
+                    first()
+                    val before = state(account.key, itemId)
+                    next = how(before)
+                    if (next.status == ReadStatus.FINISHED && before.status != ReadStatus.FINISHED) finished = both()
+                    if (finished == null && next != before) save(account.key, itemId, next, unties())
+                    return next
+                }
+                // The last fraction of playback can reach the credits and move
+                // both local editions. Capture that single save under both locks.
+                val positions = native
+                after = if (checkpoint != null && positions != null) positions.transaction {
+                    checkpoint.record(positions) { finish() }
+                } else finish()
                 return finished
             }
             if (book <= 0) withContext(NonCancellable) { locked(itemId) { decide { null } } }

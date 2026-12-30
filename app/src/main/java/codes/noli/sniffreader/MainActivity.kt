@@ -62,10 +62,10 @@ class MainActivity : ComponentActivity() {
 
     private val actions by lazy {
         MainActions(vm::connect, vm::signInAgain, ::chooseFolder, vm::cancelSignIn, vm::sync, vm::save, vm::signOut, ::exportLogs, ::showPrivacy, { reader.launch(ReaderActivity.intent(this, it)) }, { reader.launch(ReaderActivity.intent(this, it, listen = true)) },
-            vm::getBook, vm::markFinished, vm::markUnread, vm::remove, vm.collections, vm.details, vm.audio.copy(onChooseFolder = ::chooseAudioFolder, onAnalysis = { target, action ->
+            vm::getBook, vm::changeProgress, vm::remove, vm.collections, vm.details, vm.audio.copy(onChooseFolder = ::chooseAudioFolder, onAnalysis = { target, action ->
                 vm.audio.onAnalysis(target, action)
                 if (action == AnalysisAction.START || action == AnalysisAction.RESUME || action == AnalysisAction.RETRY) askForNotifications()
-            }), onConfirmImport = vm::confirm, onImportChoice = vm::choose, onPick = { text, audio ->
+            }), onPrepareReset = vm::prepareReset, onConfirmImport = vm::confirm, onImportChoice = vm::choose, onPick = { text, audio ->
                 vm.folderSelection = text to audio
                 chooseFolder()
             }, onStopFolder = vm::stopFolder, onReadPair = { book, item, fromPlayer ->

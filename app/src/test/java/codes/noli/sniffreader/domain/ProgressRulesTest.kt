@@ -51,6 +51,18 @@ class ProgressRulesTest {
         assertEquals(6, ProgressRules.adopt(adopted, record.copy(timestamp = 99, deviceId = "other")).localRevision)
     }
 
+    @Test fun onlyADirectMoveAfterManualCompletionReopensTheBook() {
+        val marked = reading40.copy(status = ReadStatus.FINISHED, markPending = true)
+        val newPage = Place("next", 5, .51)
+        assertEquals(marked, ProgressRules.turned(marked, Place("{}", null, .4)))
+        assertEquals(ReadStatus.FINISHED, OnePlace.follow(marked, newPage).status)
+        assertEquals(ReadStatus.READING, ProgressRules.turned(marked, newPage).status)
+        val natural = ProgressRules.finish(marked, 999L, explicit = false)
+        val moved = ProgressRules.turned(natural, newPage)
+        assertEquals(ReadStatus.FINISHED, moved.status)
+        assertEquals(999L, moved.finishedAt)
+    }
+
     @Test fun `the page that's already saved changes nothing`() {
         val saved = ProgressRules.localSave(ProgressState(), Place("{}", 4, 0.62)).copy(dirty = false)
         assertEquals(saved, ProgressRules.localSave(saved, Place("{}", 4, 0.62)))

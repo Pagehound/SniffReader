@@ -165,7 +165,7 @@ internal fun audioCapture(
     if (!seconds.isFinite() || seconds !in 0.0..playing.length) return null
     val chapter = AudioRules.chapterAt(playing.chapters, seconds)?.let { AudioRules.name(playing.chapters, it) }
     val label = listOfNotNull(chapter?.let(::oneLine), elapsed(seconds)).joinToString("  ")
-    return MarkCapture(label, hosted) { save(seconds, label) }
+    return MarkCapture(label, hosted, audio = true) { save(seconds, label) }
 }
 
 private val activeJobs = setOf("queued", "running", "requested", "paused", "failed")
@@ -208,27 +208,20 @@ internal fun remoteAnalysis(
         else -> null
     }
     val status = when (state) {
-        "requested" -> "Waiting for approval"
-        "queued" -> if (reason == "gpu_memory") "Waiting for GPU memory" else "Queued"
-        "running" -> "Analyzing"
+        "requested" -> "Awaiting approval"
+        "queued" -> "Waiting to start"
+        "running" -> "Matching narration"
         "paused" -> "Paused"
-        "failed" -> when (reason) {
-            "model_start" -> "Speech model unavailable"
-            "gpu_start" -> "GPU could not start"
-            "inference" -> "Speech recognition stopped"
-            "mismatch" -> "Editions did not match"
-            "storage" -> "Storage unavailable"
-            else -> "Analysis failed"
-        }
+        "stopping" -> "Stopping"
+        "failed" -> if (reason == "mismatch") "Edition mismatch" else "Needs attention"
         "canceled", "cancelled" -> "Canceled"
         else -> when {
             state.isNotEmpty() && state !in completedJobs -> "Check analysis status"
             state.isEmpty() && item.str("mapId").isBlank() -> "No analysis yet"
-            ready -> "Ready for Read Along"
+            ready -> "Ready"
             !downloads -> "Downloads unavailable"
             missingMap -> "No compatible match"
-            !audioHere -> "Ready to stream"
-            else -> "Ready on Pagehound"
+            else -> "Ready"
         }
     }
     val waiting = when (pending) {
@@ -245,25 +238,23 @@ internal fun remoteAnalysis(
         fun action(name: String, label: String, confirm: Boolean = false) {
             add(JobAction(label, confirm) { run(name) })
         }
-        if (!enabled || personal && !analyze) return@buildList
+        if (!enabled) return@buildList
         when {
-            pending in setOf("start", "again", "retry") -> action("cancel", "Cancel", true)
+            pending in setOf("start", "again", "retry") -> action("cancel", "Cancel request", true)
             pending.isNotEmpty() -> Unit
+            state in cancellableStates -> {
+                if (analyze) when (state) {
+                    "requested" -> action("approve", "Approve")
+                    "paused" -> action("resume", "Resume")
+                    else -> action("pause", "Pause", true)
+                }
+                if (job != null && job.str("id").isNotBlank() && (job.cancelPermission() ?: analyze))
+                    action("cancel", if (state == "requested") "Cancel request" else "Cancel analysis", true)
+            }
+            personal && !analyze -> Unit
             state.isEmpty() && item.str("mapId").isEmpty() || state in setOf("canceled", "cancelled") ->
                 action("start", if (analyze) "Analyze on Pagehound" else "Request analysis")
             !analyze -> if (missingMap) action("again", "Request new analysis")
-            state == "requested" -> {
-                action("approve", "Approve")
-                action("cancel", "Cancel", true)
-            }
-            state == "running" || state == "queued" -> {
-                action("pause", "Pause", true)
-                action("cancel", "Cancel", true)
-            }
-            state == "paused" -> {
-                action("resume", "Resume")
-                action("cancel", "Cancel", true)
-            }
             state == "failed" && reason == "mismatch" -> action("again", "Analyze again", true)
             state == "failed" -> action("retry", if ((checkpoint?.long("cursor") ?: 0L) > 0) "Retry from checkpoint" else "Retry")
             state in completedJobs -> action("again", "Analyze again", true)
@@ -271,8 +262,18 @@ internal fun remoteAnalysis(
     }
     val saved = if (state == "failed") checkpoint?.str("progress")?.toIntOrNull() else null
     val percent = (saved ?: job?.str("progress")?.toIntOrNull())?.takeIf { state in activeJobs && it in 0..100 && !(state == "failed" && (reason == "mismatch" || it == 100)) }
-    val note = if (missingMap) "Pagehound finished analysis without Read Along markers for these editions. You can still read and listen separately."
-        else job?.str("note")?.trim()?.ifBlank { null }
+    val note = when {
+        missingMap -> "No Read Along markers for these editions."
+        state == "queued" && reason == "gpu_memory" -> "Waiting for GPU memory"
+        state == "failed" -> when (reason) {
+            "model_start" -> "Speech model unavailable"
+            "gpu_start" -> "GPU could not start"
+            "inference" -> "Speech recognition stopped"
+            "storage" -> "Storage unavailable"
+            else -> null
+        }
+        else -> job?.str("note")?.trim()?.ifBlank { null }
+    }
     return RemoteAnalysisUi(waiting ?: status, percent, if (waiting == null) note else status, checked, actions, required)
 }
 
@@ -320,7 +321,7 @@ private class ShelfBridge(
         ) { entries, pending, local, personal, folders ->
             Catalog(entries, local + personal.filter { it.item.startsWith("prompt:") || it.item in setOf("collections", "publishing") }, pending, folders)
         }
-        return combine(library.observeLibrary(key), catalog, conditions, detail, app.db.invalidationTracker.createFlow("tied")) { rows, data, state, selected, _ ->
+        return combine(library.observeLibrary(key), catalog, conditions, detail, app.db.invalidationTracker.createFlow("tied", "pagehound_snapshot")) { rows, data, state, selected, _ ->
             build(rows.mapNotNull(data::book), data, state, selected)
         }.flowOn(Dispatchers.IO)
     }
@@ -375,13 +376,15 @@ private class ShelfBridge(
                 val here = if (audio) book.audioHere || (item.hosted && state.online && info.canListen)
                     else book.textHere && (!item.hosted || item.permits("canDownload", session?.download == true))
                 val generation = mark.mark.obj("anchor")?.str("generation").orEmpty()
-                SavedMark(mark.id, audio, mark.label, here && conflict == null && (generation.isBlank() || generation == mark.generation))
+                SavedMark(mark.id, audio, mark.label, here && conflict == null && (generation.isBlank() || generation == mark.generation),
+                    pending = item.hosted && mark.mark.bool("pending"))
             }
         }
         return ShelfUi(
             // Only one detail surface is visible. A filter must never load a shelf of multi-MiB maps.
             edition = { id -> detail.value = id; editions[id] ?: unavailable },
             filterEdition = { editions[it] ?: unavailable },
+            sharedLibraries = session?.let { dao.snapshot(it.binding)?.sharedLibraries(it) }.orEmpty(),
             tasks = tasks,
             canDownloadEbooks = session?.download == true && !session.expired,
             canDownloadAudio = session?.download == true && !session.expired,
@@ -445,12 +448,12 @@ private class ShelfBridge(
             val allowed = !session.expired && data.pending.none {
                 it.error != null && it.kind in listOf("analysis", "join", "separate") &&
                     (it.item == main.serverId || it.other == main.serverId)
-            } && (analyze || request?.attempted != true)
+            } && request?.attempted != true
             // A replacement may be waiting to install while the previous verified map still works.
             val installed = starts.ready && NativeMaps.installed(book.recording!!, main.data.str("mapId"))
             remoteAnalysis(main.data, analyze, allowed, book.textHere, book.audioHere, ebookDownload && audioDownload,
                 installed, state.checked?.let { "Last checked $it" }, target.personal) { action ->
-                if (!analyze && action == "cancel" && request != null) withdraw(request, target)
+                if (action == "cancel" && request != null) withdraw(request, target)
                 else change(book, "analysis", buildJsonObject {
                     put("action", action)
                     put("job", target.job)
@@ -462,7 +465,7 @@ private class ShelfBridge(
         fun Edition.format() = if (hosted && session?.privateLibrariesV1 == true && "visibility" in this.data)
             HostedFormat(serverId, library.orEmpty(), this.data.str("visibility") == "private",
                 this.data.long("audienceRevision"), data.memberships[serverId].orEmpty(),
-                this.data.strings("sharingActions"), this.data.str("generation")) else null
+                this.data.strings("sharingActions"), this.data.str("generation"), this.data.str("library")) else null
         val ebook = text?.format()
         val recordingInfo = audio?.format()
         val split = if (book.pair && (ebook != null || recordingInfo != null))
@@ -480,6 +483,7 @@ private class ShelfBridge(
             }
         }
         return EditionUi(
+            progress = if (selected && conflict == null) app.positions.progressOptions(book.id) else null,
             previousPage = restore(false), previousAudio = restore(true),
             removePreviousEpub = if (selected && account.legacy && session != null &&
                 text?.source == Source.LEGACY && book.textHere) suspend {
@@ -489,6 +493,7 @@ private class ShelfBridge(
                 suspend { app.positions.restore(shown) }
             },
             library = text?.library ?: audio?.library,
+            libraryId = (text?.takeIf { it.hosted } ?: audio)?.data?.str("library")?.ifBlank { null },
             ebook = ebook, recording = recordingInfo, textOnly = split?.first, audioOnly = split?.second,
             ebookSource = text?.source?.label, audioSource = audio?.source?.label,
             ebookDownload = ebookDownload, audioDownload = audioDownload,
@@ -528,12 +533,12 @@ private class ShelfBridge(
     private fun Edition.canDownload() = session?.expired == false && permits("canDownload", session.download)
     private fun Edition.canAnalyze() = permits("canAnalyze", session?.analyze == true)
 
-    /** A request-only user may withdraw an unsent start, never stop an existing shared job. */
+    /** Withdraw only the unsent operation displayed in the sheet. */
     private fun withdraw(request: PagehoundChange, shown: SharedPair) = write {
         app.db.withTransaction {
             val entry = dao.entry(request.binding, request.item) ?: return@withTransaction
             if (!shown.current(dao, entry)) return@withTransaction
-            if (request.attempted || request.error != null || request.body.str("action") !in setOf("start", "again") ||
+            if (request.attempted || request.error != null || request.body.str("action") !in setOf("start", "again", "retry") ||
                 dao.pending(request.binding).lastOrNull { it.kind == "analysis" && it.item == request.item } != request)
                 return@withTransaction
             app.nativeStore.enqueue(request.binding, request.item, "analysis", buildJsonObject { put("action", "cancel") })

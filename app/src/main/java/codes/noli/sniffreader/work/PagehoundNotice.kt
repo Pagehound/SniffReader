@@ -43,8 +43,8 @@ internal fun trackedJobs(entries: List<PagehoundEntry>, choices: List<LocalPrefe
         val running = job.str("state") == "running"
         val status = when (job.str("state")) {
             "running" -> "Matching narration · $percent%"
-            "queued" -> "Queued on Pagehound"
-            "requested" -> "Waiting for approval"
+            "queued" -> "Waiting to start"
+            "requested" -> "Awaiting approval"
             else -> return@mapNotNull null
         }
         TrackedJob(mate.audioId, text.json.str("title"), status, percent.takeIf { running })

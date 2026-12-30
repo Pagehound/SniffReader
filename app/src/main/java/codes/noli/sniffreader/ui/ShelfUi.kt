@@ -1,6 +1,7 @@
 package codes.noli.sniffreader.ui
 
 import androidx.compose.runtime.compositionLocalOf
+import codes.noli.sniffreader.data.pagehound.ProgressOptions
 import codes.noli.sniffreader.data.pagehound.SharedPair
 import codes.noli.sniffreader.domain.LibraryBook
 import codes.noli.sniffreader.domain.Places
@@ -23,6 +24,9 @@ data class ShelfUi(
     val onShare: ((List<HostedFormat>, Boolean) -> Unit)? = null,
     val scope: LibraryScope = LibraryScope.ALL,
     val onScope: ((LibraryScope) -> Unit)? = null,
+    val sharedLibraries: Map<String, String> = emptyMap(),
+    val branchLabel: String? = null,
+    val clearBranch: () -> Unit = {},
     val onReview: (() -> Unit)? = null,
     val onCheckFolder: (() -> Unit)? = null,
     val onNewCollection: ((String) -> Unit)? = null,
@@ -42,6 +46,7 @@ data class ShelfUi(
 
 data class EditionUi(
     val library: String? = null,
+    val libraryId: String? = library,
     val ebook: HostedFormat? = null,
     val recording: HostedFormat? = null,
     val textOnly: LibraryBook? = null,
@@ -73,6 +78,7 @@ data class EditionUi(
     val replacements: List<ShelfTask> = emptyList(),
     val sharedPair: SharedPair? = null,
     val onSeparate: (() -> Unit)? = null,
+    val progress: ProgressOptions? = null,
     val previousPage: ShelfTask? = null,
     val restoreOpenPage: (suspend () -> Boolean)? = null,
     val previousAudio: ShelfTask? = null,
@@ -107,7 +113,7 @@ data class JobAction(
     val run: () -> Unit,
 )
 
-data class SavedMark(val id: String, val audio: Boolean, val label: String, val available: Boolean = true)
-data class MarkCapture(val label: String, val hosted: Boolean, val save: suspend () -> Boolean)
+data class SavedMark(val id: String, val audio: Boolean, val label: String, val available: Boolean = true, val pending: Boolean = false)
+data class MarkCapture(val label: String, val hosted: Boolean, val audio: Boolean = false, val save: suspend () -> Boolean)
 
 val LocalShelfUi = compositionLocalOf { ShelfUi() }

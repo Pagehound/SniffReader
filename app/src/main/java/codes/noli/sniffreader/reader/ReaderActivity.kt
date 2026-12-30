@@ -88,6 +88,7 @@ import codes.noli.sniffreader.ui.VoiceControls
 import codes.noli.sniffreader.ui.VoiceLineActions
 import codes.noli.sniffreader.ui.VoiceLines
 import codes.noli.sniffreader.ui.VoicePanel
+import codes.noli.sniffreader.ui.VoiceStrip
 import codes.noli.sniffreader.ui.ReadingPlace
 import codes.noli.sniffreader.ui.SrTheme
 import codes.noli.sniffreader.ui.TextPanel
@@ -335,7 +336,7 @@ class ReaderActivity : FragmentActivity(), PageView {
         close()
         val a = vm.audio.value
         if (a?.local == true && !a.here) checkFolder()
-        else if (vm.playing.value != null) player()
+        else if (vm.playing.value?.on == true) player()
         else listen(vm.bookId)
     }
 
@@ -504,7 +505,11 @@ class ReaderActivity : FragmentActivity(), PageView {
                     }
                     val actions = ReaderMenuActions(::finish, { vm.overlay.value = Overlay.TEXT }, { vm.overlay.value = Overlay.CONTENTS; vm.eink.changed(drawn = 120) },
                         { by -> page?.let { p -> jump(file.beside(entry, p.chapter, by)) } }, ::listen,
-                        onRead = { vm.endAlong(); close() },
+                        onRead = {
+                            vm.endAlong()
+                            audio?.let { vm.pause(it.itemId) }
+                            close()
+                        },
                         onAlong = {
                             if (together) close()
                             else if (book != null) launchAlong(book, edition, shelf, setup = {
@@ -513,6 +518,9 @@ class ReaderActivity : FragmentActivity(), PageView {
                             }) { vm.overlay.value = Overlay.ALONG }
                         })
                     ReaderMenu(title, vm.bookId, actions, overlay, { vm.overlay.value = it }) {
+                        val other = vm.player.collectAsState().value?.takeIf { it.bookId != vm.bookId && it.on && !it.ended }
+                        if (other != null) VoiceStrip(other, settings.listening.speed,
+                            { vm.pause(other.itemId) }, { player(other.bookId) })
                         TapToClose(Modifier.weight(1f))
                         ReaderBottomBar(place, page?.let { file.beside(entry, it.chapter, -1) } != null, page?.let { file.beside(entry, it.chapter, 1) } != null, actions,
                             if (audio == null) null else if (together) ReadingMode.ALONG else ReadingMode.READ,
@@ -523,7 +531,8 @@ class ReaderActivity : FragmentActivity(), PageView {
                     TapToClose(Modifier.weight(1f))
                     TextPanel(settings.text, { change -> vm.change { it.copy(text = change(it.text)) } }, ::close)
                 }
-                Overlay.CONTENTS -> ContentsScreen(file.contents.mapIndexed { i, e -> ContentsRow(e.title, e.depth, i == entry) }, { jump(file.contents[it].locator) }, ::close)
+                Overlay.CONTENTS -> ContentsScreen(file.contents.mapIndexed { i, e -> ContentsRow(e.title, e.depth, i == entry) },
+                    { jump(file.contents[it].locator) }, ::close, bookId = vm.bookId)
             }
         }
     }

@@ -21,7 +21,7 @@ import kotlinx.serialization.json.put
 internal class UploadFile(val name: String, val size: Long, val open: () -> InputStream)
 internal data class Draft(val id: String, val files: List<String>, val details: JsonObject)
 internal class AlreadyPrivate : java.io.IOException()
-internal data class Decision(val path: String, val body: JsonObject, val label: String)
+internal data class Decision(val path: String, val body: JsonObject, val label: String, val legacy: Boolean = false)
 
 private const val CHUNK = 8 * 1024 * 1024
 private const val PENDING = "publishing"
@@ -158,9 +158,11 @@ internal class Publishing(private val db: SniffDb, private val client: Pagehound
     suspend fun legacyPublish(s: PagehoundSession, draft: Draft, destination: Destination, title: String, author: String): String {
         requireDestination(s, destination)
         if (s.privateLibrariesV1 || destination.isPrivate) throw PagehoundError(426)
-        return client.request(s, "/v1/uploads/${draft.id.segment()}/publish", draft.details.metadata().patch {
+        val body = draft.details.metadata().patch {
             put("title", title); put("author", author)
-        }).text("item")
+        }
+        val decision = Decision("/v1/uploads/${draft.id.segment()}/publish", body, "Check library", legacy = true)
+        return submit(s, decision) ?: invalidReply()
     }
 
     suspend fun actions(s: PagehoundSession, item: String): List<String> {
@@ -198,16 +200,33 @@ internal class Publishing(private val db: SniffDb, private val client: Pagehound
     suspend fun pending(s: PagehoundSession): Decision? {
         val row = dao.local(s.binding, PENDING)?.json ?: return null
         if (row.str("login") != s.login) return null
-        return Decision(row.text("path"), row.obj("body") ?: invalidReply(), row.text("label"))
+        return Decision(row.text("path"), row.obj("body") ?: invalidReply(), row.text("label"), row.bool("legacy"))
     }
 
-    suspend fun confirm(s: PagehoundSession, decision: Decision): String? = sending.withLock {
+    /** Old servers have no receipt to replay. Check a fresh catalog before allowing a new upload. */
+    suspend fun checkLegacy(s: PagehoundSession, decision: Decision, sync: suspend () -> Boolean) = sending.withLock {
+        if (!decision.legacy || pending(s) != decision) throw PagehoundError(409)
+        if (!sync()) throw IOException()
         db.withTransaction {
-            if (!active(s).privateLibrariesV1) throw PagehoundError(426)
+            active(s)
+            if (pending(s) != decision) throw PagehoundError(409)
+            dao.removeLocal(s.binding, PENDING)
+        }
+    }
+
+    suspend fun confirm(s: PagehoundSession, decision: Decision): String? {
+        if (decision.legacy) throw PagehoundError(426)
+        return submit(s, decision)
+    }
+
+    private suspend fun submit(s: PagehoundSession, decision: Decision): String? = sending.withLock {
+        db.withTransaction {
+            if (active(s).privateLibrariesV1 == decision.legacy) throw PagehoundError(426)
             val previous = pending(s)
-            if (previous != null && previous != decision) throw PagehoundError(409)
+            if (previous != null && (decision.legacy || previous != decision)) throw PagehoundError(409)
             dao.putLocal(LocalPreferences(s.binding, PENDING, buildJsonObject {
                 put("login", s.login)
+                put("legacy", decision.legacy)
                 put("path", decision.path)
                 put("label", decision.label)
                 put("body", decision.body)

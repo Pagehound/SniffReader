@@ -24,7 +24,6 @@ import codes.noli.sniffreader.data.Settings
 import codes.noli.sniffreader.data.folder.FolderIssue
 import codes.noli.sniffreader.domain.AutoAudio
 import codes.noli.sniffreader.domain.AudioRules
-import codes.noli.sniffreader.domain.Places
 import codes.noli.sniffreader.domain.AutoDownload
 
 /** The privacy policy. Google Play wants a link to it in the app. */
@@ -198,7 +197,7 @@ fun SettingsScreen(
                                 { onChange(settings.copy(listening = listening.copy(asleep = it))) })
                         }
                         if (!info.audioOnly) Preference("When I finish listening") {
-                            Choice(listOf(true to "Mark as read", false to "Leave unchanged"), listening.finishes,
+                            Choice(listOf(true to "Mark finished", false to "Leave unchanged"), listening.finishes,
                                 { onChange(settings.copy(listening = listening.copy(finishes = it))) })
                         }
                         if (hosted && shelf.canDownloadAudio) {
@@ -216,9 +215,9 @@ fun SettingsScreen(
                     }
                     SettingsTab.ALONG -> {
                         SettingHeading("Your place")
-                        Preference("Page and audio", if (hosted) "For local pairs. For a Pagehound pair, choose in the book’s Editions."
-                            else "Continue from the same place when you switch formats.") {
-                            Choice(listOf(Places.TOGETHER to "Keep together", Places.ASK to "Ask me", Places.APART to "Keep apart"),
+                        Preference("When switching formats", if (hosted) "Local books only. For Pagehound books, choose in Editions."
+                            else "Keep your page and listening position together or separate.") {
+                            Choice(followChoices.toList(),
                                 listening.places, { onChange(settings.copy(listening = listening.copy(places = it))) }, padding = 16.dp)
                         }
                         Preference("Mark the paragraph", "Show a line beside the paragraph being read aloud.") {

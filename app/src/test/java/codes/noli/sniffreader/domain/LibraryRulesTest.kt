@@ -77,13 +77,14 @@ class LibraryRulesTest {
         assertEquals("", sortAuthor(null))
     }
 
-    @Test fun `all, unread and read, here and elsewhere`() {
+    @Test fun `progress and storage filters are independent`() {
         val b = listOf(book(1, title = "B"), book(2, title = "A", status = READING), book(3, title = "D", here = false), // 3 is still downloading.
             book(4, title = "C", here = false, added = 1).copy(absent = true), book(5, title = "E", here = false, added = 2, status = FINISHED).copy(absent = true), book(6, title = "F", status = FINISHED))
         fun ids(shelf: Shelf, where: Where) = BookSort.TITLE.sort(shelf.of(where.of(b))).map { it.bookId }
-        assertEquals(listOf(2L, 1L, 4L, 3L, 5L, 6L), ids(Shelf.ALL, Where.ANYWHERE)); assertEquals(listOf(1L, 4L, 3L), ids(Shelf.UNREAD, Where.ANYWHERE)); assertEquals(listOf(5L, 6L), ids(Shelf.READ, Where.ANYWHERE))
-        assertEquals(listOf(2L, 1L, 3L, 6L), ids(Shelf.ALL, Where.HERE)); assertEquals(listOf(1L, 3L), ids(Shelf.UNREAD, Where.HERE)); assertEquals(listOf(6L), ids(Shelf.READ, Where.HERE))
-        assertEquals(listOf(4L, 5L), ids(Shelf.ALL, Where.ELSEWHERE)); assertEquals(listOf(4L), ids(Shelf.UNREAD, Where.ELSEWHERE)); assertEquals(listOf(5L), ids(Shelf.READ, Where.ELSEWHERE))
+        assertEquals(listOf(2L), ids(Shelf.IN_PROGRESS, Where.ANYWHERE))
+        assertEquals(listOf(2L, 1L, 4L, 3L, 5L, 6L), ids(Shelf.ALL, Where.ANYWHERE)); assertEquals(listOf(1L, 4L, 3L), ids(Shelf.NOT_STARTED, Where.ANYWHERE)); assertEquals(listOf(5L, 6L), ids(Shelf.FINISHED, Where.ANYWHERE))
+        assertEquals(listOf(2L, 1L, 3L, 6L), ids(Shelf.ALL, Where.HERE)); assertEquals(listOf(1L, 3L), ids(Shelf.NOT_STARTED, Where.HERE)); assertEquals(listOf(6L), ids(Shelf.FINISHED, Where.HERE))
+        assertEquals(listOf(4L, 5L), ids(Shelf.ALL, Where.ELSEWHERE)); assertEquals(listOf(4L), ids(Shelf.NOT_STARTED, Where.ELSEWHERE)); assertEquals(listOf(5L), ids(Shelf.FINISHED, Where.ELSEWHERE))
     }
 
     @Test fun `the big button says what happens next`() {

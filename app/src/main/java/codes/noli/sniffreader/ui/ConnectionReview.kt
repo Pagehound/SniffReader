@@ -170,7 +170,8 @@ internal fun PendingReview(app: AppContainer, binding: String, back: () -> Unit)
                 entries.find { it.item == edit.other }?.confirmed?.get("audienceRevision"))
     val changedPair = position?.canUseDevice == false || edit?.kind == "rating" &&
         !edit.sameDestination(entries.find { it.item == edit.item }, entries.find { it.item == edit.other })
-    val unavailable = changedPair || staleAudience || edit != null && edit.kind !in setOf("collection", "finishPreference") &&
+    val unavailable = changedPair || staleAudience || edit?.kind == "progress" ||
+        edit != null && edit.kind !in setOf("collection", "finishPreference") &&
         (other == null || edit.kind == "place" || edit.body.str("generation") != other.str("generation"))
     val release = edit?.kind == "import" && edit.body.str("action") == "release"
     fun title(id: String) = entries.firstOrNull { it.item == id }?.json?.str("title")?.takeIf { it.isNotBlank() }
@@ -218,7 +219,8 @@ internal fun PendingReview(app: AppContainer, binding: String, back: () -> Unit)
                     if (changedPair) Label("The editions changed. This place can’t be applied to a different match.",
                         modifier = Modifier.padding(top = 12.dp))
                 } else if (unavailable || release) {
-                    Label(if (staleAudience) "The library changed. Discard this request and review the edition before making a new change."
+                    Label(if (edit?.kind == "progress") "Pagehound couldn’t confirm this progress change. Check the saved places before choosing again."
+                        else if (staleAudience) "The library changed. Discard this request and review the edition before making a new change."
                         else if (release) "The import changed. Discard this request and check the current places again."
                         else "This edition is no longer available for this change. Discarding it removes the unsent change from this device.",
                         modifier = Modifier.padding(top = 12.dp))
@@ -276,7 +278,7 @@ private fun importPlace(place: kotlinx.serialization.json.JsonObject?): String =
 }
 
 private fun changeName(kind: String) = when (kind) {
-    "place", "import", "resolve" -> "saved place"
+    "place", "progress", "import", "resolve" -> "saved place"
     "unbookmark" -> "bookmark removal"
     "separate", "join" -> "edition change"
     "finishPreference", "follow" -> "reading preference"

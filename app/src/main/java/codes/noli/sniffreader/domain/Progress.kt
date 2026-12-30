@@ -81,7 +81,16 @@ object ProgressRules {
 
     // ---- what she does herself ----
 
-    /** A page turn or jump. A finished book stays finished. The page that's already saved changes nothing. */
+    /** A direct turn supersedes a manual finish. Folder and retained editions
+     * keep that mark locally without a finish time. A natural finish has a time,
+     * and opening at the saved locator or following the player is not a turn. */
+    fun turned(state: ProgressState, place: Place): ProgressState {
+        val moved = localSave(state, place)
+        return if (moved != state && state.markPending && state.finishedAt == null && state.status == ReadStatus.FINISHED)
+            moved.copy(status = ReadStatus.READING, markPending = false) else moved
+    }
+
+    /** A position update alone keeps completion. The page that's already saved changes nothing. */
     fun localSave(state: ProgressState, place: Place): ProgressState {
         val moved = state.copy(
             locatorJson = place.locatorJson,

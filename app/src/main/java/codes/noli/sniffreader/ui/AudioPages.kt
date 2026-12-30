@@ -197,7 +197,7 @@ fun AudiobookScreen(book: LibraryBook, audio: Audio, online: Boolean, actions: A
                 }
                 if (book.hasText && info.remote == null) Label(when {
                     audio.proof == Proof.DIFFERENT -> "It isn't the same text as the ebook, so page and audio stay apart."
-                    places == Places.APART -> "Page and audio are kept apart. Change this in Editions."
+                    places == Places.APART -> "Page and audio stay separate. Change this in Editions."
                     audio.proof == Proof.PROVEN -> "Page and audio are kept together."
                     else -> "Sniff Reader checks that the narration matches before syncing your place."
                 }, modifier = Modifier.padding(top = 16.dp))
@@ -311,7 +311,7 @@ fun ReaderStrip(playing: Playing, speed: Float, onToggle: () -> Unit, onOpen: ()
 
 fun troubleText(t: VoiceTrouble) = when (t) {
     VoiceTrouble.FOLDER -> "Can’t read the audiobook. Check the card and folder in Settings."
-    VoiceTrouble.OFFLINE -> "The server can't be reached. Check that Wi-Fi is on, then try again."
+    VoiceTrouble.OFFLINE -> "Can’t reach the server. Check Wi-Fi and try again."
     VoiceTrouble.SIGN_IN_AGAIN -> "The server doesn't accept your password any more. Sign in to Pagehound again in Settings."
     VoiceTrouble.GONE -> "The server doesn't have this recording any more."
     VoiceTrouble.FORMAT -> "This device can't play this recording."
@@ -336,15 +336,14 @@ fun ListenScreen(
     LaunchedEffect(keys) { keys.collect { skip(it) } }
     BackHandler(enabled = over != Over.NOTHING, onBack = close)
     if (over == Over.CONTENTS && playing != null) {
-        Column(Modifier.fillMaxSize()) {
+        ContentsScreen(playing.chapters.indices.map {
+            ContentsRow(AudioRules.name(playing.chapters, it), 0, it == playing.chapter)
+        }, { actions.onGoTo(playing.chapters[it].start); close() }, close, bookId = book.bookId, audio = true) {
             FlowRow(Modifier.fillMaxWidth().padding(horizontal = Dim.margin, vertical = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 SrButton("Previous chapter", { close(); actions.onChapter(-1) })
                 SrButton("Next chapter", { close(); actions.onChapter(1) })
             }
-            ContentsScreen(playing.chapters.indices.map {
-                ContentsRow(AudioRules.name(playing.chapters, it), 0, it == playing.chapter)
-            }, { actions.onGoTo(playing.chapters[it].start); close() }, close)
         }
         return
     }
@@ -420,7 +419,8 @@ fun ListenScreen(
                         Label(troubleText(playing.trouble), modifier = Modifier.padding(Dim.margin))
                     question != null -> ListeningQuestion(question, { actions.onAnswer(question, true) }, { actions.onAnswer(question, false) })
                     else -> {
-                        if (playing.trouble != null) Label(troubleText(playing.trouble), Type.strong, Modifier.padding(horizontal = Dim.margin))
+                        if (playing.trouble != null) Label(troubleText(playing.trouble), Type.strong,
+                            Modifier.padding(start = Dim.margin, end = Dim.margin, bottom = 12.dp))
                         PlayerTransport(playing, settings, actions, { over = Over.CONTENTS }, { over = Over.PANEL })
                     }
                 }
@@ -448,7 +448,7 @@ private fun PlayerTransport(
     val narrow = maxWidth < 370.dp
     Column(Modifier.fillMaxWidth().padding(bottom = 14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         if (v.hasChapters) Row(Modifier.fillMaxWidth().heightIn(min = Dim.touch)
-            .clickable(role = Role.Button, onClick = contents), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+            .clickable(role = Role.Button, onClickLabel = "Chapters", onClick = contents), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
             Label(v.chapter ?: "Chapters", Type.strong, Modifier.weight(1f, fill = false), lines = 2, align = TextAlign.Center)
             GlyphMark(Glyph.FORWARD, 24.dp)
         }
@@ -473,10 +473,6 @@ private fun PlayerTransport(
             if (!narrow) Timer()
         }
         if (narrow) Row(Modifier.fillMaxWidth(), Arrangement.SpaceEvenly, Alignment.CenterVertically) { Speed(); Timer() }
-        FlowRow(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.SpaceEvenly,
-            verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (v.hasChapters) SrButton("Chapters", contents)
-        }
     }
 }
 

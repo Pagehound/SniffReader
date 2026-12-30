@@ -205,8 +205,8 @@ class ReaderViewModel(app: Application, private val saved: SavedStateHandle) : A
             OpenFile.Missing -> return trouble()
             OpenFile.NoSpace -> { _broken.value = Trouble.SPACE; return }
         }
-        // One voice, one book. With another one open it would read into this.
-        if (c.voice.now.value?.let { it.bookId != bookId } == true) c.voice.silence()
+        // Read uses the paused recording's final checkpoint, even if preparing the map takes time.
+        requestedItem?.let { c.voice.hush(it) }
         if (!c.settings.settings.first().guideSeen) overlay.value = Overlay.GUIDE
         coroutineScope {
             val open = async { openReader() }
@@ -233,6 +233,8 @@ class ReaderViewModel(app: Application, private val saved: SavedStateHandle) : A
     private var reopening: Job? = null
 
     fun listen(id: Long = bookId) = c.voice.listen(id)
+    val player get() = c.voice.now
+    fun pause(item: String) { launch { c.voice.hush(item) } }
     suspend fun dismissFinished(shown: Playing) = shown.bookId == bookId && c.voice.dismissFinished(shown)
     fun liveSecond() = c.voice.where()
 
@@ -290,7 +292,7 @@ class ReaderViewModel(app: Application, private val saved: SavedStateHandle) : A
             var started = false
             try {
                 val shown = reading.startPage(locator) ?: return@launch
-                val player = c.voice.now.value
+                val player = c.voice.now.value?.takeIf { it.bookId == bookId }
                 val hasAudio = current.status != ReadStatus.NOT_STARTED || (current.at ?: 0.0) > 0
                 var from = info.startFrom(choice, snapshot.locator != null || snapshot.pageProgress > 0, hasAudio, player != null) ?: return@launch
                 if (current.proof != Proof.PROVEN || player != null && player.itemId != current.itemId ||
@@ -326,8 +328,8 @@ class ReaderViewModel(app: Application, private val saved: SavedStateHandle) : A
                     if (c.together.audioFollows(bookId, asked = true) != Followed.DONE) return@launch
                 }
                 if (!onScreen.value || !c.positions.hasConsent(bookId)) return@launch
-                // Only a new start, or an explicit local jump that required a pause, needs Play.
-                if (player == null || player.on && from == AlongStart.PAGE && seek == null) {
+                // Read Along is an explicit request to play, including after switching to silent reading.
+                if (player?.on != true || from == AlongStart.PAGE && seek == null) {
                     if (!c.voice.playAlong(current.itemId)) return@launch
                 }
                 leavePassage()

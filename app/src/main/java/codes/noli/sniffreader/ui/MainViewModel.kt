@@ -12,6 +12,9 @@ import codes.noli.sniffreader.data.account.Session
 import codes.noli.sniffreader.log.SrLog
 import kotlinx.coroutines.CoroutineExceptionHandler
 import codes.noli.sniffreader.data.pagehound.ImportChoice
+import codes.noli.sniffreader.data.pagehound.ProgressAction
+import codes.noli.sniffreader.data.pagehound.ProgressCheckpoint
+import codes.noli.sniffreader.data.pagehound.ProgressChoice
 import codes.noli.sniffreader.data.pagehound.PagehoundSession
 import codes.noli.sniffreader.data.pagehound.obj
 import codes.noli.sniffreader.data.pagehound.str
@@ -156,9 +159,32 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         onDeleteGenre = { name, ids -> run { c.details.deleteGenre(name, ids) } },
         onSeries = { bookId, name, number -> run { c.details.setSeries(bookId, name, number, audience) } },
     )
-    /** For the page and the audio, whichever there is. The voice stops first. */
-    fun markFinished(id: Long) = run { silence(id); c.listening.markFinished(id) }
-    fun markUnread(id: Long) = run { silence(id); c.listening.markUnread(id) }
+    /** Freeze both positions before presenting a reset, including an ebook-only
+     * reset while the paired recording is moving its page. */
+    suspend fun prepareReset(choice: ProgressChoice): ProgressChoice? {
+        if (choice.action != ProgressAction.RESET) return null
+        var prepared: ProgressChoice? = null
+        val ready = withPlayerPaused(choice, confirming = false) { prepared = it; true }
+        return prepared.takeIf { ready }
+    }
+
+    suspend fun changeProgress(choice: ProgressChoice): Boolean =
+        withPlayerPaused(choice, confirming = choice.action == ProgressAction.RESET, c.positions::changeProgress)
+
+    private suspend fun withPlayerPaused(
+        choice: ProgressChoice, confirming: Boolean, apply: suspend (ProgressChoice) -> Boolean,
+    ): Boolean = codes.noli.sniffreader.data.quietly("progress wasn't saved") {
+        val current = choice.current(c.positions.progressOptions(choice.shown.book)) ?: return@quietly false
+        // Once the question has been shown, a new playback session must invalidate
+        // it. A null expected revision refuses an active player without stopping it.
+        val expected = current.shown.audio?.localRevision.takeUnless { confirming }
+        val checkpoint = ProgressCheckpoint(current)
+        c.voice.beforeProgress(current.shown.recording, expected, checkpoint) { revision ->
+            if (revision != null && checkpoint.finishedNaturally) return@beforeProgress true
+            val saved = if (revision == null) current else checkpoint.saved ?: return@beforeProgress false
+            apply(saved)
+        }
+    } == true
     private suspend fun silence(bookId: Long) { if (c.voice.now.value?.bookId == bookId) c.voice.silence() }
 
     // ---- audiobooks ----

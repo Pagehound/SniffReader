@@ -195,30 +195,38 @@ object Recency {
     }
 }
 
-/** Under All books: read or not. One she's in the middle of is neither, and only under All. */
-enum class Shelf { ALL, UNREAD, READ }
+enum class Shelf { ALL, NOT_STARTED, IN_PROGRESS, FINISHED }
 
-/** Under All books: where they are, or only those with a recording. A book on its way is as good as here. */
-enum class Where { ANYWHERE, HERE, ELSEWHERE, AUDIO;
+/** Match the formats visible in this scope, independently of downloads and narration timings. */
+enum class BookFormat { ALL, EBOOK, AUDIOBOOK, BOTH, MISSING_EBOOK, MISSING_AUDIOBOOK;
 
-    fun of(books: List<LibraryBook>) = when (this) { ANYWHERE -> books; HERE -> books.filter { !it.away }; ELSEWHERE -> books.filter { it.away }; AUDIO -> books.filter { it.audio != null } }
+    fun matches(book: LibraryBook) = when (this) {
+        ALL -> true
+        EBOOK -> book.hasText
+        AUDIOBOOK -> book.audio != null
+        BOTH -> book.hasText && book.audio != null
+        MISSING_EBOOK -> !book.hasText && book.audio != null
+        MISSING_AUDIOBOOK -> book.hasText && book.audio == null
+    }
+}
 
-    companion object {
-        /** What there is to choose from. Nothing when every book is an ebook on the device. */
-        fun choices(books: List<LibraryBook>, audioOnly: Boolean = false): List<Where> {
-            val away = books.any { it.away }; val audio = !audioOnly && books.any { it.audio != null }
-            return if (!away && !audio) emptyList() else entries.filter { it != AUDIO || audio }
-        }
+/** A book on its way is as good as here. */
+enum class Where { ANYWHERE, HERE, ELSEWHERE;
+    fun of(books: List<LibraryBook>) = when (this) {
+        ANYWHERE -> books
+        HERE -> books.filter { !it.away }
+        ELSEWHERE -> books.filter { it.away }
     }
 }
 
 fun Shelf.of(books: List<LibraryBook>) = when (this) {
     Shelf.ALL -> books
-    Shelf.UNREAD -> books.filter { it.status == ReadStatus.NOT_STARTED }
-    Shelf.READ -> books.filter { it.status == ReadStatus.FINISHED }
+    Shelf.NOT_STARTED -> books.filter { it.status == ReadStatus.NOT_STARTED }
+    Shelf.IN_PROGRESS -> books.filter { it.status == ReadStatus.READING }
+    Shelf.FINISHED -> books.filter { it.status == ReadStatus.FINISHED }
 }
 
-enum class BookSort { RECENT, NEWEST, TITLE, AUTHOR;
+enum class BookSort { TITLE, AUTHOR, RECENT, NEWEST;
 
     fun sort(books: List<LibraryBook>): List<LibraryBook> = when (this) {
         RECENT -> books.sortedWith(Recency.opened)

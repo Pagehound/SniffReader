@@ -1,6 +1,13 @@
 package codes.noli.sniffreader.data.pagehound
 
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+
+/** A server decision overrides the legacy manager fallback, even after an offline refresh. */
+internal fun JsonObject.cancelPermission(): Boolean? =
+    if ("canCancel" in this) get("canCancel") == JsonPrimitive(true) else null
+
+internal val cancellableStates = setOf("requested", "queued", "running", "paused")
 
 /**
  * Identity of the two editions and analysis visible when a shared action was offered.
@@ -20,6 +27,7 @@ data class SharedPair private constructor(
     val jobRevision: Long,
     val state: String,
     val map: String,
+    val canCancel: Boolean?,
     val canAnalyze: Boolean,
     val canManage: Boolean,
     val canDownload: Boolean,
@@ -37,7 +45,7 @@ data class SharedPair private constructor(
                 binding, ebook.str("id"), audio.str("id"), ebook.str("generation"), audio.str("generation"),
                 ebook.long("pairRevision"), audio.long("pairRevision"),
                 job?.str("id").orEmpty(), job?.long("revision") ?: 0, job?.str("state").orEmpty(), ebook.str("mapId"),
-                allowed("canAnalyze"), allowed("canManage"), allowed("canDownload"),
+                job?.cancelPermission(), allowed("canAnalyze"), allowed("canManage"), allowed("canDownload"),
                 request?.id, ebook.str("analysisPending"),
                 ebook.long("audienceRevision"), audio.long("audienceRevision"),
                 ebook.str("visibility") == "private" || audio.str("visibility") == "private",

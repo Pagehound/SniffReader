@@ -29,6 +29,7 @@ class SharedPairTest {
             shown.current(dao, dao.byBook("reader", 1)!!)
         }
         assertTrue(current())
+        assertFalse(current(text.patch { put("analysis", job.patch { put("canCancel", false) }) }.toString()))
         assertTrue(current(text.patch { put("analysis", job.patch { put("progress", 90) }) }.toString()))
         assertFalse(current(text.patch { put("analysis", job.patch { put("id", "two") }) }.toString()))
         assertFalse(current(text.patch { put("analysis", job.patch { put("revision", 5) }) }.toString()))
@@ -37,6 +38,23 @@ class SharedPairTest {
         assertFalse(current(a = audio.patch { put("pair", "other") }.toString()))
         assertFalse(current(a = audio.patch { put("generation", "replacement") }.toString()))
         assertFalse(current(a = audio.patch { put("canAnalyze", false) }.toString()))
+    }
+
+    @Test fun offlineCancelRechecksTheGrantAndRevisionWithoutLosingAnUncertainReceipt() {
+        val cancel = PagehoundChange(id = "op", binding = "reader", item = "e", other = "a",
+            kind = "analysis", payload = """{"action":"cancel","job":"one","base":4,"pairRevision":2,"generation":"text","otherGeneration":"voice"}""")
+        fun entries(allowed: Boolean, revision: Int = 4) = mapOf(
+            "a" to PagehoundEntry("reader", "a", -1, audio.toString()),
+            "e" to PagehoundEntry("reader", "e", 1, text.patch {
+                put("canAnalyze", false)
+                put("visibility", "private")
+                put("analysis", job.patch { put("canCancel", allowed); put("revision", revision) })
+            }.toString()),
+        )
+        assertTrue(cancel.checkTarget(entries(true)) == null)
+        assertTrue(cancel.checkTarget(entries(false)) != null)
+        assertTrue(cancel.checkTarget(entries(true, 5)) != null)
+        assertTrue(cancel.copy(attempted = true).checkEdition(entries(false, 5)) == null)
     }
 
     @Test fun subsequentOfflineRequestIsNotTheOneToCancel() = runBlocking {

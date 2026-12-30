@@ -31,6 +31,7 @@ import codes.noli.sniffreader.data.ListeningPoint
 import codes.noli.sniffreader.data.local.RecordingEntity
 import codes.noli.sniffreader.data.remote.RefusedException
 import codes.noli.sniffreader.data.pagehound.PagehoundError
+import codes.noli.sniffreader.data.pagehound.ProgressCheckpoint
 import codes.noli.sniffreader.data.remote.ServerException
 import codes.noli.sniffreader.domain.AudioChapter
 import codes.noli.sniffreader.domain.AudioFile
@@ -150,6 +151,8 @@ class Voice(
             doing.withLock {
                 val n = now.value
                 val saved = listening.state(r.accountKey, r.itemId)
+                if (n != null && playbackKey == r.accountKey && n.bookId != r.bookId && n.itemId != r.itemId)
+                    return@withLock saved.seconds?.let { ListeningPoint(it, saved.localRevision) }
                 if (n != null && (playbackKey != r.accountKey || n.bookId != r.bookId || n.itemId != r.itemId ||
                     files != AudioText.files(r.files) || n.ended || n.question != null || n.trouble != null ||
                     seeking != null || n.on && readingAhead && !fromPlayer)) return@withLock null
@@ -205,7 +208,9 @@ class Voice(
     fun toggle() = act { if (_now.value?.on == true) halt() else resume(asks = true) }
     fun pause() = act { halt() }
     /** The same, and returns once its place is saved. */
-    suspend fun hush() = withContext(Dispatchers.Main) { doing.withLock { if (_now.value?.on == true) halt() } }
+    suspend fun hush(expectedItem: String? = null) = withContext(Dispatchers.Main) {
+        doing.withLock { if (_now.value?.on == true && (expectedItem == null || isOn(expectedItem))) halt() }
+    }
     fun skip(by: Int) = act { move { it + by } }
     fun goTo(second: Double) = act { move { second } }
     /** The start of the next chapter, or of this one, or of the one before. */
@@ -234,6 +239,31 @@ class Voice(
     private fun act(block: suspend () -> Unit) { scope.launch(Dispatchers.Main.immediate) { doing.withLock { try { block() } catch (e: Exception) { if (e is kotlinx.coroutines.CancellationException) throw e; SrLog.w("voice", "it didn't work", e) } } } }
 
     override suspend fun silence(itemId: String?) = withContext(Dispatchers.Main) { doing.withLock { if (itemId == null || isOn(itemId)) silenceNow() } }
+
+    /** Keep the player lock through the mark. A headset resume cannot slip between
+     * the final checkpoint and the status change. A failed checkpoint aborts the edit. */
+    internal suspend fun beforeProgress(
+        item: String?, expected: Long?, checkpoint: ProgressCheckpoint? = null, apply: suspend (Long?) -> Boolean,
+    ): Boolean = withContext(Dispatchers.Main.immediate) {
+        doing.withLock {
+            val n = now.value
+            if (item == null || n?.itemId != item) return@withLock apply(null)
+            if (seeking != null || n.on && revision != expected) return@withLock false
+            val drained = if (n.on) {
+                exo?.pause()
+                val saved = write(item, position(), checkpoint)
+                // Do not let sync promote the checkpoint between the pause and the mark.
+                halt(reports = false, send = false)
+                if (saved != Saved.YES) {
+                    listening.send(item)
+                    return@withLock false
+                }
+                revision
+            } else null
+            silenceNow()
+            try { apply(drained) } finally { if (drained != null) listening.send(item) }
+        }
+    }
 
     /** On the device: how loud, from 0 to 10. The Go 7 has no volume buttons left while a book is open. */
     private val manager by lazy { context.getSystemService(AudioManager::class.java) }
@@ -291,7 +321,9 @@ class Voice(
     private var asking: Job? = null
 
     /** Where it is while it's silent. */
-    private fun silentAt(s: ListeningState, n: Playing) = if (s.status == ReadStatus.FINISHED) n.length else s.seconds ?: 0.0
+    private fun silentAt(s: ListeningState, n: Playing) =
+        if (n.ended || loaded && s.status == ReadStatus.FINISHED && ListeningRules.isEnd(s.seconds ?: 0.0, n.length))
+            n.length else ListeningRules.begin(s, n.length)
 
     /** [asks]: when another device is elsewhere and she doesn't know yet, she's asked first. Not through a headset. */
     private suspend fun resume(asks: Boolean = false) {
@@ -352,7 +384,7 @@ class Voice(
     }
 
     /** [reports]: the last second still has to be saved. Otherwise the saved place stands, and the player goes there the next time it starts. */
-    private suspend fun halt(reports: Boolean = true) {
+    private suspend fun halt(reports: Boolean = true, send: Boolean = true) {
         val n = _now.value ?: return
         exo?.pause()
         ticking?.cancel(); hold()
@@ -363,7 +395,7 @@ class Voice(
         asleep.end()
         val s = accounts.current()?.key?.let { listening.state(it, n.itemId) }
         _now.value = _now.value?.copy(on = false, question = s?.conflict, at = s?.let { silentAt(it, n) } ?: n.at)
-        if (n.on) listening.send(n.itemId)
+        if (n.on && send) listening.send(n.itemId)
     }
 
     /** She goes to another place, playing or not. [to]: from the second she's at. Null: there's nothing there. */
@@ -438,8 +470,8 @@ class Voice(
 
     /** LATER: something else has changed the place, and that one counts. FAILED: a full disk, say. */
     private enum class Saved { YES, LATER, FAILED }
-    private suspend fun write(itemId: String, at: Double): Saved {
-        val s = try { listening.heard(itemId, at, revision) } catch (e: Exception) { if (e is kotlinx.coroutines.CancellationException) throw e; SrLog.w("voice", "its place wasn't saved", e); return Saved.FAILED }
+    private suspend fun write(itemId: String, at: Double, checkpoint: ProgressCheckpoint? = null): Saved {
+        val s = try { listening.heard(itemId, at, revision, checkpoint) } catch (e: Exception) { if (e is kotlinx.coroutines.CancellationException) throw e; SrLog.w("voice", "its place wasn't saved", e); return Saved.FAILED }
         if (s == null) { SrLog.i("voice", "its place was changed by something else"); return Saved.LATER }
         revision = s.localRevision
         return Saved.YES

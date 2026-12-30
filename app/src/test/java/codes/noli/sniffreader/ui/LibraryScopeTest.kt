@@ -13,6 +13,9 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class LibraryScopeTest {
+    private fun Library.browse(ui: ShelfUi, source: String?, branch: String?, where: Where, shelf: Shelf,
+        format: BookFormat = BookFormat.ALL) = scoped(ui, branch).filteredTitles(ui, source, where, shelf, format)
+
     private val id = PAGEHOUND_IDS + 1
     private val text = LibraryBook(id, "Private text", "text", listOf("Writer"), seriesName = "Novels",
         seriesId = 7, coverPath = "book", downloaded = true, genres = listOf("Mystery"))
@@ -23,11 +26,62 @@ class LibraryScopeTest {
     private val library = Library(listOf(both, local), emptyMap(), SyncLine.NotYet, null, null,
         listOf(BookCollection(-1, "Included", false, listOf(both)), BookCollection(-2, "Shared", true, listOf(both))))
     private fun ui(scope: LibraryScope, reverse: Boolean = false) = ShelfUi(scope = scope, onScope = {},
+        sharedLibraries = if (reverse) mapOf("Books" to "Books") else mapOf("Voices" to "Voices"),
         filterEdition = { if (it == id) EditionUi(
             ebook = HostedFormat("ebook", "Books", !reverse, 1, setOf(-1)),
             recording = HostedFormat("audio", "Voices", reverse, 2, setOf(-2)),
             textOnly = text, audioOnly = spoken, ebookSource = "Pagehound", audioSource = "Pagehound")
             else EditionUi(ebookSource = "Folder") })
+
+    @Test fun hiddenFormatsCannotSupplyAnotherLibrarysFormatsOrProgress() {
+        val finished = spoken.copy(audio = spoken.audio!!.copy(status = ReadStatus.FINISHED, at = 120.0))
+        val paired = both.copy(audio = finished.audio, status = ReadStatus.READING, pageProgress = .3)
+        val reading = text.copy(status = ReadStatus.READING, pageProgress = .3, lastOpenedAt = 14L)
+        val books = library.copy(books = listOf(paired))
+        val info = ui(LibraryScope.ALL).filterEdition(id).copy(textOnly = reading, audioOnly = finished)
+        fun matches(scope: LibraryScope, format: BookFormat, status: Shelf) = books.browse(
+            ui(scope).copy(filterEdition = { info }), null, null, Where.ANYWHERE, status, format)
+        assertEquals(ReadStatus.FINISHED, matches(LibraryScope.ALL, BookFormat.BOTH, Shelf.FINISHED).single().status)
+        assertTrue(matches(LibraryScope.ALL, BookFormat.ALL, Shelf.IN_PROGRESS).isEmpty())
+        assertEquals(listOf(reading), matches(LibraryScope.PRIVATE, BookFormat.MISSING_AUDIOBOOK, Shelf.IN_PROGRESS))
+        assertEquals(listOf(finished.copy(status = ReadStatus.FINISHED)),
+            matches(LibraryScope.SHARED, BookFormat.MISSING_EBOOK, Shelf.FINISHED))
+        assertTrue(matches(LibraryScope.PRIVATE, BookFormat.BOTH, Shelf.ALL).isEmpty())
+        assertTrue(matches(LibraryScope.SHARED, BookFormat.EBOOK, Shelf.ALL).isEmpty())
+        assertTrue(matches(LibraryScope.PRIVATE, BookFormat.AUDIOBOOK, Shelf.ALL).isEmpty())
+        val hero = paired.forHome(info)
+        assertEquals(14L, hero.lastOpenedAt)
+        assertEquals(ReadStatus.READING, hero.status)
+        assertFalse(hero.audio!!.latest)
+    }
+
+    @Test fun aFinishedPageAndAnUnfinishedRecordingCountOnceButRemainResumable() {
+        val audio = spoken.audio!!.copy(status = ReadStatus.READING, at = 30.0, lastListenedAt = 10L, here = true)
+        val pair = both.copy(status = ReadStatus.FINISHED, lastOpenedAt = 23L, audio = audio)
+        val books = library.copy(books = listOf(pair))
+        assertEquals(listOf(pair), books.browse(ui(LibraryScope.ALL), null, null, Where.ANYWHERE, Shelf.FINISHED))
+        val hero = pair.forHome(EditionUi())
+        assertEquals(10L, hero.lastOpenedAt)
+        assertTrue(hero.audio!!.latest)
+        assertEquals(hero, Recency.hero(listOf(hero)))
+        assertEquals(ReadStatus.FINISHED, pair.status)
+        assertEquals(30.0, pair.audio!!.at!!, 0.0)
+    }
+
+    @Test fun namesAreOnlyLabelsAndUnknownOrRevokedIdsCannotFallBack() {
+        val branch = text.copy(bookId = id + 1)
+        val books = library.copy(books = listOf(text, branch, local))
+        val ui = ShelfUi(onScope = {}, sharedLibraries = mapOf("library$id" to "Private"), filterEdition = { key ->
+            EditionUi(ebook = HostedFormat("item$key", "Private", false, 1, libraryId = "library$key"))
+        })
+        assertEquals(listOf(text), books.scoped(ui, "library$id").titles)
+        assertTrue(books.scoped(ui, "Private").titles.isEmpty())
+        assertTrue(books.scoped(ui.copy(sharedLibraries = emptyMap()), "library$id").titles.isEmpty())
+        assertTrue(books.copy(books = listOf(branch, local)).scoped(ui, "library$id").titles.isEmpty())
+        val destinations = UploadOptions(listOf(Destination("one", "Private", false), Destination("two", "Private", false)))
+        assertEquals("two", destinations.initial(false, "two")?.id)
+        assertNull(destinations.initial(false, "Private"))
+    }
 
     @Test fun scopePrecedesGroupingSearchCollectionsAndFormatAndRetainsLocalBooks() {
         assertEquals(listOf(both, local), library.scoped(ui(LibraryScope.ALL)).titles)
@@ -45,8 +99,8 @@ class LibraryScopeTest {
             val search = SearchIndex(heard.titles, emptyList(), Shelves.authors(heard.titles, emptyList()))
             assertTrue(search.find("Private").books.isEmpty())
             assertEquals(listOf(spoken), search.find("Narrator").books)
-            assertTrue(library.browse(ebook, null, null, Where.AUDIO, Shelf.ALL).isEmpty())
-            assertEquals(listOf(spoken), library.browse(audio, "Pagehound", null, Where.AUDIO, Shelf.ALL))
+            assertTrue(library.browse(ebook, null, null, Where.ANYWHERE, Shelf.ALL, BookFormat.AUDIOBOOK).isEmpty())
+            assertEquals(listOf(spoken), library.browse(audio, "Pagehound", null, Where.ANYWHERE, Shelf.ALL, BookFormat.AUDIOBOOK))
         }
         assertEquals(listOf(spoken), library.browse(ui(LibraryScope.ALL), null, "Voices", Where.ANYWHERE, Shelf.ALL))
     }
@@ -67,7 +121,7 @@ class LibraryScopeTest {
                 else -> EditionUi()
             }
         })
-        val visible = all.browse(filters, null, null, Where.ANYWHERE, Shelf.UNREAD)
+        val visible = all.browse(filters, null, null, Where.ANYWHERE, Shelf.NOT_STARTED)
         assertFalse(finished in visible)
         assertEquals(listOf("first", "second"), all.shareableSeries("Novels", filters).map { it.item })
         assertEquals(listOf("different"), all.shareableSeries("Readings", filters).map { it.item })
@@ -127,11 +181,11 @@ class LibraryScopeTest {
         val own = Destination("me", "Private", true)
         val choices = UploadOptions(listOf(home, own, work))
         assertNull(choices.initial(false, null))
-        assertEquals(work, choices.initial(false, "Work"))
-        assertEquals(own, choices.initial(true, "Work"))
+        assertEquals(work, choices.initial(false, "work"))
+        assertEquals(own, choices.initial(true, "work"))
         assertEquals(own, choices.copy(defaultPrivate = true).initial(false, null))
         assertNull(UploadOptions(listOf(home)).initial(true, null))
-        assertNull(UploadOptions(listOf(home)).initial(false, "Work"))
+        assertNull(UploadOptions(listOf(home)).initial(false, "work"))
         val paused = UploadOptions(listOf(home), defaultPrivate = true)
         assertNull(paused.initial(false, null))
         assertNull(paused.initial(false, "Home"))

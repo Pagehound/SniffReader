@@ -10,6 +10,9 @@ import kotlinx.coroutines.launch
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalConfiguration
 import codes.noli.sniffreader.data.continueIn
+import codes.noli.sniffreader.data.pagehound.ProgressAction
+import codes.noli.sniffreader.data.pagehound.ProgressChoice
+import codes.noli.sniffreader.data.pagehound.ProgressScope
 import codes.noli.sniffreader.domain.Places
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -59,8 +62,8 @@ data class BookActions(
     val onAuthor: (name: String) -> Unit = {},
     /** The big button: reads, gets or retries. */
     val onStep: (LibraryBook, BookStep) -> Unit = { _, _ -> },
-    val onMarkFinished: (LibraryBook) -> Unit = {},
-    val onMarkUnread: (LibraryBook) -> Unit = {},
+    val onProgress: suspend (ProgressChoice) -> Boolean = { false },
+    val onPrepareReset: suspend (ProgressChoice) -> ProgressChoice? = { it },
     /** Null for a folder: her files are hers. */
     val onRemove: ((LibraryBook) -> Unit)? = {},
     val onCollections: (LibraryBook) -> Unit = {},
@@ -68,6 +71,8 @@ data class BookActions(
     val onListen: (LibraryBook) -> Unit = {},
     /** The page about its recording. */
     val onAudio: (LibraryBook) -> Unit = {},
+    val onFilters: (() -> Unit)? = null,
+    val filtered: Boolean = false,
 )
 
 fun books(n: Int) = if (n == 1) "1 book" else "$n books"
@@ -84,7 +89,7 @@ private fun state(b: LibraryBook) = when (b.status) {
 fun SeriesScreen(
     shelf: SeriesShelf, online: Boolean, actions: BookActions, shareable: List<HostedFormat> = emptyList(),
 ) = Column(Modifier.fillMaxSize()) {
-    ScreenHeader(shelf.name, actions.onBack)
+    ScreenHeader(shelf.name, actions.onBack) { actions.Filters() }
     val ui = LocalShelfUi.current
     ui.onShare?.let { share ->
         if (shareable.isNotEmpty()) SrButton("Share series", { share(shareable, true) }, Modifier.padding(horizontal = Dim.margin))
@@ -122,7 +127,7 @@ fun SeriesScreen(
 /** Their series first, then their single books. */
 @Composable
 fun AuthorScreen(author: AuthorShelf, actions: BookActions) = Column(Modifier.fillMaxSize()) {
-    ScreenHeader(author.name, actions.onBack)
+    ScreenHeader(author.name, actions.onBack) { actions.Filters() }
     Label(books(author.books.size) + if (author.finishedCount > 0) ", ${author.finishedCount} finished" else "", Type.quiet, Modifier.padding(start = 68.dp, bottom = 16.dp))
     val page = rememberSaveable { mutableIntStateOf(0) }
     PagedGrid(author.series + author.singles, Across.SHELVES, cellHeight = CELL, page, Modifier.weight(1f).padding(horizontal = Dim.margin)) { item ->
@@ -133,7 +138,23 @@ fun AuthorScreen(author: AuthorShelf, actions: BookActions) = Column(Modifier.fi
     }
 }
 
-private enum class BookPanel { NONE, MORE, EDITIONS, RATING, MARKS, ABOUT, ANALYSIS, ALONG, RECORDINGS, MY_EDITION }
+private enum class BookPanel { NONE, MORE, EDITIONS, MANAGE, RATING, MARKS, ABOUT, ANALYSIS, ALONG, RECORDINGS, MY_EDITION }
+
+private fun ProgressChoice.label(pair: Boolean, otherCopy: Boolean = false): String {
+    if (action == ProgressAction.RESET) return when {
+        scope == ProgressScope.BOTH -> "Reset both editions"
+        !pair -> "Reset progress"
+        scope == ProgressScope.EBOOK -> "Reset ebook progress"
+        else -> "Reset audiobook progress"
+    }
+    val target = when {
+        scope == ProgressScope.BOTH -> "both editions "
+        pair -> if (scope == ProgressScope.EBOOK) "ebook " else "audiobook "
+        otherCopy -> "this copy "
+        else -> ""
+    }
+    return "Mark $target" + if (action == ProgressAction.FINISH) "finished" else "unfinished"
+}
 
 @Composable
 fun BookScreen(
@@ -174,9 +195,41 @@ fun BookScreen(
         else -> listOfNotNull(job.status, job.percent?.let { "$it%" }).joinToString(" · ")
     }
     val goToAudio = { actions.onAudio(book) }
-    val manage = ui.onShare?.let { share ->
+    val sharing = ui.onShare?.let { share ->
         val formats = listOfNotNull(info.ebook, info.recording).filter { it.actions.isNotEmpty() }
-        if (formats.isEmpty()) null else ShelfTask("Manage editions") { close(); share(formats, false) }
+        if (formats.isEmpty()) null else ShelfTask("Sharing and access") { close(); share(formats, false) }
+    }
+    val choices = info.progress?.takeIf { it.book == book.bookId && it.recording == audio?.itemId &&
+        (it.page != null) == book.hasText }?.choices().orEmpty()
+    val (resets, marks) = choices.partition { it.action == ProgressAction.RESET }
+    val manage = when {
+        resets.isNotEmpty() -> ShelfTask("Manage editions") { panel = BookPanel.MANAGE }
+        else -> sharing?.copy(title = "Manage editions")
+    }
+    val progressScope = rememberCoroutineScope()
+    var busy by remember(book.bookId) { mutableStateOf(false) }
+    var failed by remember(panel, book.bookId) { mutableStateOf(false) }
+    var reset by remember(panel, book.bookId) { mutableStateOf<ProgressChoice?>(null) }
+    var beforePause by remember(panel, book.bookId) { mutableStateOf<ProgressChoice?>(null) }
+    fun prepareReset(choice: ProgressChoice) {
+        if (busy) return
+        busy = true
+        failed = false
+        progressScope.launch {
+            beforePause = choice
+            reset = actions.onPrepareReset(choice)
+            failed = reset == null
+            busy = false
+        }
+    }
+    fun apply(choice: ProgressChoice) {
+        if (busy) return
+        busy = true
+        failed = false
+        progressScope.launch {
+            if (actions.onProgress(choice)) close() else failed = true
+            busy = false
+        }
     }
     val analyze = { if (job == null) goToAudio() else panel = BookPanel.ANALYSIS }
     Box(Modifier.fillMaxSize()) {
@@ -200,7 +253,7 @@ fun BookScreen(
                     if (pair) {
                         when {
                             info.conflict != null -> TaskRow(info.conflict)
-                            info.places == Places.APART -> TaskRow(ShelfTask("Places kept apart", "Change in Editions", editions))
+                            info.places == Places.APART -> TaskRow(ShelfTask("Places kept separate", "Change in Editions", editions))
                             info.ready == true -> Label(positions(book, info.tied ?: together), Type.quiet,
                                 Modifier.padding(bottom = 16.dp))
                         }
@@ -295,16 +348,46 @@ fun BookScreen(
                 manage?.let { TaskRow(it) }
                 if (info.canEdit) TaskRow(ShelfTask("Details", book.genres.joinToString(", ").ifEmpty { null }) { close(); actions.onDetails(book) })
                 if (info.canCollect) TaskRow(ShelfTask("Collections", book.collections.joinToString(", ").ifEmpty { null }) { close(); actions.onCollections(book) })
-                if (book.status != ReadStatus.FINISHED) TaskRow(ShelfTask(
-                    if (finishedElsewhere) "Mark this copy finished" else "Mark finished",
-                    open = { close(); actions.onMarkFinished(book) }))
-                if (book.status != ReadStatus.NOT_STARTED) TaskRow(ShelfTask("Mark unread", open = { close(); actions.onMarkUnread(book) }))
+                if (failed) Label("Couldn’t change progress. Check the current editions and try again.")
+                for (choice in marks) TaskRow(ShelfTask(choice.label(pair, finishedElsewhere),
+                    open = if (busy) null else ({ apply(choice) })))
                 if (audio != null) TaskRow(ShelfTask("Audiobook", open = goToAudio))
                 if (info.removePreviousEpub != null) TaskRow(ShelfTask("Remove previous download", "Ebook only") {
                     removePrevious = info.removePreviousEpub
                 })
                 if (book.removable && info.ebookSource != "Folder" && info.ebookSource != "Previous library" && actions.onRemove != null) TaskRow(ShelfTask(if (audio?.local == true) "Remove ebook" else "Remove downloads",
                     "Keep your place and the originals") { close(); actions.onRemove(book) })
+            }
+            BookPanel.MANAGE -> {
+                val selected = reset
+                val cancel = { if (!busy) { reset = null; failed = false } }
+                if (selected == null) PageSheet("Manage editions", { if (!busy) close() }) {
+                    sharing?.let { TaskRow(it) }
+                    if (failed) Label("Couldn’t prepare the reset. Check the current editions and try again.", Type.strong)
+                    for (option in resets) TaskRow(ShelfTask(option.label(pair),
+                        if (pair) null else if (book.hasText) "Ebook" else "Audiobook",
+                        open = if (busy) null else ({ prepareReset(option) })))
+                    if (resets.isEmpty() && sharing == null) Label("No progress to reset.")
+                } else PageSheet(selected.label(pair) + "?", cancel) {
+                    Label(book.title, Type.book, lines = 3)
+                    if (selected.page != null) Label(info.ebook?.label("Ebook") ?: "Ebook")
+                    if (selected.audio != null) Label(info.recording?.label("Audiobook") ?: "Audiobook")
+                    Label(when (selected.scope) {
+                        ProgressScope.EBOOK -> "Your saved page will be cleared. Bookmarks stay."
+                        ProgressScope.AUDIOBOOK -> "Listening will start from the beginning. Bookmarks stay."
+                        ProgressScope.BOTH -> "Your saved page and listening position will be cleared. Bookmarks stay."
+                    }, modifier = Modifier.padding(vertical = 16.dp))
+                    // The player transaction can return before Room emits the new places.
+                    val shown = resets.firstOrNull()?.shown
+                    val ready = selected.current(shown) != null
+                    val waiting = !ready && beforePause != null && beforePause?.shown == shown && beforePause != selected
+                    if (!waiting && beforePause != null) androidx.compose.runtime.SideEffect { beforePause = null }
+                    if ((!ready && !waiting) || failed)
+                        Label("Couldn’t reset progress. Check the current editions and try again.", Type.strong)
+                    else SrButton(if (selected.scope == ProgressScope.BOTH) "Reset both editions" else "Reset progress",
+                        { apply(selected) }, enabled = ready && !busy)
+                    SrButton("Cancel", cancel, Modifier.padding(top = 12.dp), enabled = !busy)
+                }
             }
             BookPanel.ABOUT -> {
                 BackHandler(onBack = close)
@@ -340,9 +423,9 @@ fun BookScreen(
                 }
                 manage?.let { TaskRow(it) }
                 if (pair && info.places != null) {
-                    Section("Reading and listening")
+                    Section("When switching formats")
                     val shared = info.ebookSource == "Pagehound" && info.audioSource == "Pagehound"
-                    Label(if (shared) "Pagehound saves this choice for this book." else "This choice applies to all local pairs on this device.", Type.quiet)
+                    Label(if (shared) "For this book on Pagehound." else "For all local books on this device.", Type.quiet)
                     if (info.onPlaces != null) for ((value, name) in followChoices) PickRow(value, info.places, name, info.onPlaces)
                     else Label(followChoices.getValue(info.places), Type.quiet)
                 }
@@ -409,7 +492,7 @@ private fun RecordingList(choices: List<ShelfTask>, back: () -> Unit, replacing:
     }
 }
 
-private val followChoices = linkedMapOf(Places.TOGETHER to "Keep together", Places.ASK to "Ask me", Places.APART to "Keep apart")
+internal val followChoices = linkedMapOf(Places.ASK to "Ask me", Places.TOGETHER to "Keep together", Places.APART to "Keep separate")
 
 private val LibraryBook.textProgress get() = if (audio == null) progress else pageProgress
 
@@ -440,7 +523,8 @@ private fun EditionRow(
 }
 
 private fun pageLocation(book: LibraryBook) = listOfNotNull(book.pageChapter?.let(::shortChapter), percent(book.textProgress)).joinToString(" · ")
-private fun audioLocation(audio: Audio) = listOfNotNull(audio.chapter?.let(::shortChapter), elapsed(audio.at ?: 0.0)).joinToString(" · ")
+private fun audioLocation(audio: Audio) = listOfNotNull(audio.chapter?.let(::shortChapter),
+    audio.at?.takeIf { it >= 1 }?.let(::elapsed)).joinToString(", ").ifBlank { "Not started" }
 
 internal fun elapsed(seconds: Double): String {
     val n = seconds.toLong().coerceAtLeast(0)
@@ -452,7 +536,8 @@ internal fun elapsed(seconds: Double): String {
 private fun positions(book: LibraryBook, tied: Boolean): String {
     val page = pageLocation(book)
     val recording = book.audio ?: return page
-    return if (tied) "$page · ${elapsed(recording.at ?: 0.0)}" else "Ebook · $page\nAudio · ${audioLocation(recording)}"
+    return if (tied) listOfNotNull(page, recording.at?.takeIf { it >= 1 }?.let(::elapsed)).joinToString(", ")
+        else "Ebook · $page\nAudio · ${audioLocation(recording)}"
 }
 
 private fun diverged(book: LibraryBook, info: EditionUi) =
@@ -505,7 +590,7 @@ private fun RemotePanel(
     val pending = confirm
     if (pending != null) {
         PageSheet("${pending.label}?", { confirm = null }) {
-            Label("This changes the shared analysis on Pagehound for everyone using these editions.", modifier = Modifier.padding(bottom = 16.dp))
+            Label(book.title, Type.book, lines = 2, modifier = Modifier.padding(bottom = 16.dp))
             SrButton(pending.label, { confirm = null; pending.run() })
         }
     } else PageSheet("Read Along analysis", close) {
@@ -536,7 +621,7 @@ private fun RemotePanel(
             }
         }
         if (job.detail != null) Label(job.detail)
-        if (info.ready == true) Label("You can keep using the current match.", Type.body)
+        if (info.ready == true && job.status != "Ready") Label("Your current match is still available.", Type.body)
         if (job.lastChecked != null) Label(job.lastChecked, Type.quiet)
         FlowRow(Modifier.padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             for (action in job.actions) SrButton(action.label, {

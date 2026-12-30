@@ -3,6 +3,7 @@ package codes.noli.sniffreader.ui
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -12,7 +13,6 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusProperties
@@ -138,17 +138,22 @@ internal fun <T> PickRow(value: T, selected: T, label: String, onPick: (T) -> Un
 
 @Composable
 internal fun EditionsArt(book: LibraryBook, width: Dp, modifier: Modifier = Modifier) {
-    val pair = book.audio != null && book.hasText
+    // The heading beside the art already gives the full title. A missing jacket should
+    // still identify its format, even at a size where a single word won't fit.
+    @Composable fun Jacket(path: String?, side: Dp, audio: Boolean) {
+        val height = if (audio) side else side * 1.5f
+        if (path == null) Box(Modifier.size(side, height).border(1.5.dp, Ink.Black), Alignment.Center) {
+            GlyphMark(if (audio) Glyph.HEADPHONES else Glyph.BOOK, side * .56f)
+        } else Cover(path, book.title, height / 1.5f, square = audio, side = side)
+    }
     Box(modifier.size(width), Alignment.Center) {
-        if (pair) {
-            val side = width * .62f
-            Cover(book.audio.coverPath, book.title, side/1.5f,
-                Modifier.align(Alignment.BottomEnd).padding(bottom = width*.07f, end = width*.035f).rotate(5f),
-                square = true, side = side)
-            Cover(book.coverPath, book.title, width*.6f,
-                Modifier.align(Alignment.CenterStart).padding(start = width*.04f).rotate(-5f).background(Ink.White))
-        } else if (book.hasText) Cover(book.coverPath, book.title, width/1.5f)
-        else Cover(book.audio?.coverPath ?: book.coverPath, book.title, width/1.5f, square = true, side = width)
+        if (book.audio != null && book.hasText) {
+            Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.Bottom) {
+                Jacket(book.coverPath, width * .51f, false)
+                Jacket(book.audio.coverPath, width * .43f, true)
+            }
+        } else if (book.hasText) Jacket(book.coverPath, width / 1.5f, false)
+        else Jacket(book.audio?.coverPath ?: book.coverPath, width, true)
     }
 }
 
@@ -176,8 +181,9 @@ internal fun RatingLink(bookId: Long, audio: Boolean = false, onOpen: () -> Unit
     val stars = if (audio) edition.audioRating else edition.rating
     val format = if (audio) "audiobook" else "ebook"
     val name = if (edition.mixed) "Your $format rating" else "Your rating"
-    val label = stars?.let { "$name · $it of 5" } ?: "Rate this " + (if (edition.mixed) format else "book")
+    val label = if (stars != null) name else "Rate this " + (if (edition.mixed) format else "book")
     FlowRow(Modifier.fillMaxWidth().heightIn(min = Dim.touch).clickable(role = Role.Button, onClick = onOpen)
+        .semantics { stateDescription = stars?.let { "$it of 5" } ?: "Unrated" }
         .padding(vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.Center) {
         Row(Modifier.align(Alignment.CenterVertically), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             for (i in 1..5) Star(i <= (stars ?: 0), 22.dp)
@@ -203,17 +209,14 @@ internal fun RatingSheet(bookId: Long, title: String, audio: Boolean = false, di
                         .semantics { contentDescription = if (i == 1) "1 star" else "$i stars" }.padding(vertical = 8.dp),
                         horizontalAlignment = Alignment.CenterHorizontally) {
                         Star(i <= (stars ?: 0), 40.dp)
-                        Label(i.toString(), Type.strong)
                     }
                 }
             } else Column {
                 for (i in 1..5) PickRow(i, stars, "$i of 5") { rate?.invoke(bookId, audio, it) }
             }
         }
-        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Label(stars?.let { "$it of 5" } ?: "Unrated", Type.strong, Modifier.align(Alignment.CenterVertically))
-            if (stars != null && rate != null) SrButton("Clear rating", { rate(bookId, audio, null) })
-        }
+        if (stars == null) Label("Unrated", Type.strong)
+        else if (rate != null) SrButton("Clear rating", { rate(bookId, audio, null) })
     }
 }
 
@@ -225,35 +228,49 @@ internal fun BookmarkSheet(bookId: Long, capture: MarkCapture?, dismiss: () -> U
     var saving by remember { mutableStateOf(false) }
     var result by remember { mutableStateOf<Boolean?>(null) }
     var removing by remember { mutableStateOf<String?>(null) }
+    var existing by remember { mutableStateOf(emptySet<String>()) }
+    // Room may emit the saved bookmark after the tap returns. Only promote its new row,
+    // keeping older bookmarks at the same position independently actionable.
+    val added = if (capture != null && result == true) marks.firstOrNull {
+        it.id !in existing && it.audio == capture.audio && it.label == capture.label.take(96)
+    } else null
+    val ordered = if (added == null) marks else listOf(added) + marks.filterNot { it.id == added.id }
     PageSheet("Bookmarks", dismiss) {
-        if (capture != null) Column(Modifier.padding(bottom = 14.dp)) {
+        if (capture != null && result != true) Column(Modifier.padding(bottom = 14.dp)) {
             Label(capture.label, Type.body, Modifier.padding(bottom = 8.dp))
-            if (result == true) Label(if (capture.hosted) "Sync pending" else "Saved on this device", Type.strong,
-                Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-            else {
-                SrButton(if (saving) "Saving" else "Add bookmark here", {
-                    if (!saving) {
-                        saving = true
-                        scope.launch { try { result = capture.save() } finally { saving = false } }
-                    }
-                }, primary = true, enabled = !saving, glyph = Glyph.BOOKMARK)
-                if (result == false) Label("Couldn’t save this bookmark. Try again.", Type.strong)
-            }
+            SrButton(if (saving) "Saving" else "Add bookmark here", {
+                if (!saving) {
+                    existing = marks.mapTo(mutableSetOf()) { it.id }
+                    saving = true
+                    scope.launch { try { result = capture.save() } finally { saving = false } }
+                }
+            }, primary = true, enabled = !saving, glyph = Glyph.BOOKMARK)
+            if (result == false) Label("Couldn’t save this bookmark. Try again.", Type.strong)
         }
-        if (marks.isEmpty()) Label("No bookmarks yet", Type.quiet)
-        for (mark in marks) key(mark.id) {
+        if (marks.isEmpty() && result != true) Label("No bookmarks yet", Type.quiet)
+        for (mark in ordered) key(mark.id) {
             val kind = if (mark.audio) "Audiobook" else "Ebook"
             val open = shelf.onOpenMark?.takeIf { mark.available }
             val remove = shelf.onRemoveMark
+            val detail = when {
+                !mark.available -> "$kind unavailable"
+                mark.pending -> "Sync pending"
+                mark == added && capture?.hosted == false -> "Saved on this device"
+                else -> null
+            }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.weight(1f)) {
-                    TaskRow(ShelfTask(if (mark.available) kind else "$kind unavailable", mark.label,
+                Box(Modifier.weight(1f).semantics { if (mark == added) liveRegion = LiveRegionMode.Polite }) {
+                    TaskRow(ShelfTask("$kind, ${mark.label}", detail,
                         open?.let { { dismiss(); it(bookId, mark.id) } }))
                 }
                 if (remove != null) GlyphButton(Glyph.CLOSE, "Remove $kind bookmark at ${mark.label}", { removing = mark.id })
             }
             if (removing == mark.id && remove != null) FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                SrButton("Remove bookmark", { removing = null; remove(bookId, mark.id) })
+                SrButton("Remove bookmark", {
+                    removing = null
+                    if (mark == added) result = null
+                    remove(bookId, mark.id)
+                })
                 SrButton("Keep", { removing = null })
             }
         }

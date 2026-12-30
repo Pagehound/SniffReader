@@ -18,6 +18,10 @@ For a hosted library, sign in to [Pagehound Server](https://github.com/Pagehound
 
 Open a paired book and choose **Read** (open book), **Listen** (headphones) or **Read Along** (headphones over a book). When timing data is available, you can switch formats at the same passage. To use Read Along offline, download both editions and let the app save the timing data.
 
+Use **Mark finished** or **Mark unfinished** to change a book’s status and keep your place. To start over, open **Manage editions** and choose which progress to reset. Bookmarks stay.
+
+On older Pagehound servers, Sniff Reader hides status changes that would move your place. If the server can only reset both editions together, you’ll see **Reset both editions**.
+
 ## Private and shared books
 
 On compatible Pagehound servers, open **Filters** and choose **All books**, **Shared** or **Private**. This filters each hosted format separately. Your folder and SD card books stay local. Open **Editions** to see where the ebook and audiobook come from. If you have another private edition, choose **Use my edition** to review and replace a match for your account. Each edition keeps its saved place.

@@ -106,7 +106,7 @@ class ProgressSync(
             locks.withLock(account.key, bookId) {
                 if (open[name] !== book || !accounts.isCurrent(account)) return@withLock
                 val saved = state(account, bookId)
-                book.decide(left[name]?.let { ProgressRules.localSave(saved, it) } ?: saved)
+                book.decide(left[name]?.let { ProgressRules.turned(saved, it) } ?: saved)
                 opened = true
             }
         } finally {
@@ -216,11 +216,11 @@ class ProgressSync(
             val book = open[name]
             if (!accounts.isCurrent(account) || by != null && by !== book) return@change null
             val before = state(account, bookId)
-            val next = { page: Place? -> how(if (page == null) before else ProgressRules.localSave(before, page)) }
+            val next = { page: Place? -> how(if (page == null) before else ProgressRules.turned(before, page)) }
             val step = book?.step(left[name], next) { follow(book, it) } ?: OpenBook.Step(left[name], next(left[name]), false)
             try {
                 val page = step.state != before
-                val was = step.page?.let { ProgressRules.localSave(before, it) } ?: before
+                val was = step.page?.let { ProgressRules.turned(before, it) } ?: before
                 if (positions != null && page) {
                     // Together may be saving a voice turn. Only an actual pending tap, mark or
                     // explicit undo creates an outbound operation. A derived turn stays local.

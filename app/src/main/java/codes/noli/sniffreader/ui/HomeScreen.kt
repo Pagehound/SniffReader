@@ -21,10 +21,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -38,7 +36,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.MutableIntState
 import androidx.compose.runtime.MutableState
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -50,8 +47,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -63,20 +58,17 @@ import codes.noli.sniffreader.data.SyncLine
 import codes.noli.sniffreader.domain.AudioDownload
 import codes.noli.sniffreader.domain.AuthorShelf
 import codes.noli.sniffreader.domain.BookCollection
-import codes.noli.sniffreader.domain.BookStep
-import codes.noli.sniffreader.domain.step
+import codes.noli.sniffreader.domain.BookFormat
 import codes.noli.sniffreader.domain.BookSort
 import codes.noli.sniffreader.domain.GenreShelf
 import codes.noli.sniffreader.domain.LibraryBook
 import codes.noli.sniffreader.domain.byline
-import codes.noli.sniffreader.domain.ReadStatus
 import codes.noli.sniffreader.domain.Recency
 import codes.noli.sniffreader.domain.SeriesRules
 import codes.noli.sniffreader.domain.SeriesShelf
 import codes.noli.sniffreader.domain.Shelf
 import codes.noli.sniffreader.domain.Shelves
 import codes.noli.sniffreader.domain.Where
-import codes.noli.sniffreader.domain.of
 
 data class HomeActions(
     val onSync: () -> Unit = {},
@@ -108,20 +100,7 @@ internal val CELL = 228.dp
 
 enum class HomeTab(val title: String) { HOME("Home"), BOOKS("Books"), SERIES("Series"), AUTHORS("Authors"), GENRES("Genres"), COLLECTIONS("Collections") }
 
-/** The same edition membership for a group cover, its detail page and the actions on that page. */
-internal fun Library.browse(ui: ShelfUi, source: String?, branch: String?, where: Where, shelf: Shelf): List<LibraryBook> {
-    val projected = if (ui.onScope == null) this else scoped(ui, branch)
-    val selected = if (source == null && branch == null) projected.books.orEmpty() else projected.books.orEmpty().filter {
-        val info = ui.filterEdition(it.bookId)
-        (source == null || it.hasText && source == info.ebookSource || it.audio != null && source == info.audioSource) &&
-            (ui.onScope != null || branch == null || branch == info.library)
-    }
-    // A downloaded local copy must still be available when its server counterpart is remote.
-    val visible = if (selected === projected.books && where == Where.ANYWHERE) projected.titles else projected.copies.titles(where.of(selected))
-    return shelf.of(visible)
-}
-
-private enum class Panel { CLOSED, FILTER, SOURCE, ORDER, ACTIVITY, NEW }
+private enum class Panel { CLOSED, FILTER, ACTIVITY, NEW }
 
 @Composable
 fun HomeScreen(
@@ -131,14 +110,18 @@ fun HomeScreen(
     playerStrip: (@Composable () -> Unit)? = null,
     sourceState: MutableState<String?> = rememberSaveable { mutableStateOf(null) },
     branchState: MutableState<String?> = rememberSaveable { mutableStateOf(null) },
+    formatState: MutableState<BookFormat> = rememberSaveable { mutableStateOf(BookFormat.ALL) },
 ) = CompositionLocalProvider(LocalAudioOnly provides library.audioOnly) {
     val ui = LocalShelfUi.current
     val scope = if (tab == HomeTab.HOME) LibraryScope.ALL else ui.scope
-    val scoped = remember(library, scope, ui.filterEdition) { library.scoped(ui.copy(scope = scope)) }
-    val books = scoped.books.orEmpty()
     var panel by rememberSaveable { mutableStateOf(Panel.CLOSED) }
     var source by sourceState
     var branch by branchState
+    val currentBranch = branch.takeUnless { tab == HomeTab.HOME }
+    val scoped = remember(library, scope, currentBranch, ui.filterEdition, ui.sharedLibraries) {
+        library.scoped(ui.copy(scope = scope), currentBranch)
+    }
+    val books = scoped.books.orEmpty()
     val closed = { panel = Panel.CLOSED }
     fun browse(to: HomeTab) { closed(); actions.onTab(to) }
     val downloading = download?.let { d ->
@@ -160,8 +143,8 @@ fun HomeScreen(
         SyncLine.ChooseFolder -> actions.onChooseFolder
         else -> actions.onSync
     }
-    val places = remember(books, library.audioOnly) { Where.choices(books, library.audioOnly) }
-    val where = if (place in places) place else Where.ANYWHERE
+    val filtered = ui.scope != LibraryScope.ALL || source != null || branch != null ||
+        place != Where.ANYWHERE || formatState.value != BookFormat.ALL || shelf != Shelf.ALL
     val state = rememberSaveableStateHolder()
     if (panel == Panel.NEW) {
         BackHandler(onBack = closed)
@@ -174,7 +157,8 @@ fun HomeScreen(
     Box(Modifier.fillMaxSize()) {
         BehindSheet(panel != Panel.CLOSED) {
             Column(Modifier.fillMaxSize()) {
-                Masthead({ panel = Panel.ACTIVITY }, actions)
+                Masthead({ panel = Panel.ACTIVITY }, actions, filtered,
+                    if (tab == HomeTab.HOME) null else ({ panel = Panel.FILTER }))
                 if (books.isNotEmpty()) {
                     val task = when {
                         line !is SyncLine.UpToDate -> ShelfTask(sync, open = recover)
@@ -196,25 +180,30 @@ fun HomeScreen(
                 Box(Modifier.weight(1f)) {
                     state.SaveableStateProvider(tab.name) {
                         when {
+                            library.books == null -> Label("Getting your library", Type.quiet, Modifier.padding(horizontal = Dim.margin))
                             tab == HomeTab.COLLECTIONS -> Column {
                                 SectionBar("Collections", if (ui.onNewCollection != null) "New collection" else null, Glyph.PLUS) { panel = Panel.NEW }
                                 ActiveLibraryScope()
                                 if (scoped.collections.isEmpty()) Label("No collections yet", Type.quiet, Modifier.padding(horizontal = Dim.margin))
-                                else FanGrid(scoped.collections, { it.name }, { it.books }, actions.onCollection) {
+                                else FanGrid(scoped.filteredCollections(ui, source, place, shelf, formatState.value),
+                                    { it.name }, { it.books }, actions.onCollection) {
                                     books(it.books.size) + if (it.shared) " · Shared" else ""
                                 }
                             }
-                            books.isEmpty() && scope == LibraryScope.ALL -> Empty(line, folder, library.unreadable.size, library.audioOnly, actions)
+                            library.books.isEmpty() && tab == HomeTab.HOME -> Empty(line, folder, library.unreadable.size, library.audioOnly, actions)
                             tab == HomeTab.HOME -> HomeShelf(scoped, online, actions) {
                                 ui.onScope?.invoke(LibraryScope.ALL)
                                 source = null; branch = null
+                                formatState.value = BookFormat.ALL
                                 actions.onShelf(Shelf.ALL); actions.onPlace(Where.ANYWHERE); actions.onSort(BookSort.NEWEST)
                                 browse(HomeTab.BOOKS)
                             }
                             else -> Column {
-                                LibraryBar(tab, ui.scope != LibraryScope.ALL || source != null || branch != null || where != Where.ANYWHERE || shelf != Shelf.ALL,
-                                    ::browse) { panel = Panel.FILTER }
-                                val libraryBooks = library.browse(ui, source, branch, where, shelf)
+                                LibraryBar(tab, ::browse)
+                                ActiveLibraryScope()
+                                val libraryBooks = remember(scoped, ui.filterEdition, source, place, shelf, formatState.value) {
+                                    scoped.filteredTitles(ui, source, place, shelf, formatState.value)
+                                }
                                 val series = remember(libraryBooks, library.seriesSortNames) { SeriesRules.shelves(libraryBooks, library.seriesSortNames) }
                                 val genres = remember(libraryBooks) { Shelves.genres(libraryBooks) }
                                 val authors = remember(libraryBooks, series, library.photos) { Shelves.authors(libraryBooks, series, library.photos) }
@@ -227,7 +216,7 @@ fun HomeScreen(
                                     tab == HomeTab.AUTHORS -> AuthorGrid(authors, actions.onAuthor)
                                     tab == HomeTab.GENRES -> FanGrid(genres, { it.name }, { it.books }, actions.onGenre) { books(it.books.size) }
                                     else -> BookGrid(remember(libraryBooks, settings.bookSort) { settings.bookSort.sort(libraryBooks) },
-                                        listOf(shelf, where, source, branch, ui.scope, settings.bookSort), actions.onBook)
+                                        listOf(shelf, place, formatState.value, source, branch, ui.scope, settings.bookSort), actions.onBook)
                                 }
                             }
                         }
@@ -254,46 +243,10 @@ fun HomeScreen(
                 ui.privateUsage?.let { Label(it, Type.quiet, Modifier.padding(vertical = 12.dp)) }
                 activity.forEach { TaskRow(it) }
             }
-            Panel.ORDER -> PageSheet("Sort books", { panel = Panel.FILTER }) {
-                BookSort.entries.forEach { PickRow(it, settings.bookSort, sortName(it), actions.onSort) }
-                SrButton("Show results", closed, primary = true)
-            }
-            Panel.FILTER -> PageSheet("Filters", closed) {
-                if (tab == HomeTab.BOOKS) TaskRow(ShelfTask("Sort books", sortName(settings.bookSort)) { panel = Panel.ORDER })
-                ui.onScope?.let { select ->
-                    for (view in LibraryScope.entries) PickRow(view, ui.scope, view.label) {
-                        source = null
-                        branch = null
-                        select(it)
-                    }
-                }
-                val editions = books.map { ui.filterEdition(it.bookId) }
-                if (editions.any { it.library != null || it.ebookSource != null || it.audioSource != null })
-                    TaskRow(ShelfTask("Source", listOfNotNull(source, branch).joinToString(" · ").ifBlank { "All sources" }) { panel = Panel.SOURCE })
-                if (places.isNotEmpty()) {
-                    Section("Availability and format")
-                    places.forEach { PickRow(it, where, placeName(it), actions.onPlace) }
-                }
-                Section("Reading status")
-                Shelf.entries.forEach { PickRow(it, shelf, when (it) { Shelf.ALL -> "All"; Shelf.UNREAD -> "Unread"; Shelf.READ -> "Read" }, actions.onShelf) }
-                SrButton("Show results", closed, Modifier.padding(top = if (ui.onScope != null) 16.dp else 0.dp), primary = true)
-            }
-            Panel.SOURCE -> PageSheet("Source", { panel = Panel.FILTER }) {
-                val editions = books.map { ui.filterEdition(it.bookId) }
-                val sources = editions.flatMap { listOfNotNull(it.ebookSource, it.audioSource) }.distinct()
-                val branches = editions.flatMap { info ->
-                    if (ui.onScope == null) listOfNotNull(info.library)
-                    else listOfNotNull(info.ebook, info.recording).filter { !it.isPrivate && ui.scope != LibraryScope.PRIVATE }.map { it.library }
-                }.distinct()
-                PickRow(null as String?, source, "All sources") { source = null; branch = null }
-                sources.forEach { PickRow<String?>(it, source, it) { value -> source = value; branch = null } }
-                if (branches.size > 1) {
-                    Section("Library")
-                    PickRow(null as String?, branch, "All libraries") { branch = null }
-                    branches.forEach { PickRow<String?>(it, branch, it) { value -> branch = value } }
-                }
-                SrButton("Show results", closed, primary = true)
-            }
+            Panel.FILTER -> LibraryFilters(library, formatState, shelf, actions.onShelf,
+                scope = true, sourceState = sourceState, branchState = branchState,
+                place = place, onPlace = actions.onPlace, sort = settings.bookSort.takeIf { tab == HomeTab.BOOKS },
+                onSort = actions.onSort, close = closed)
         }
     }
 }
@@ -301,33 +254,42 @@ fun HomeScreen(
 @Composable
 internal fun ActiveLibraryScope() {
     val ui = LocalShelfUi.current
-    val select = ui.onScope ?: return
-    if (ui.scope == LibraryScope.ALL) return
+    val select = ui.onScope
+    val label = ui.branchLabel ?: ui.scope.takeUnless { it == LibraryScope.ALL }?.label ?: return
     Row(Modifier.fillMaxWidth().heightIn(min = Dim.touch)
-        .clickable(role = Role.Button, onClickLabel = "Clear ${ui.scope.label} filter") { select(LibraryScope.ALL) }
+        .clickable(role = Role.Button, onClickLabel = "Show all books") {
+            ui.clearBranch()
+            select?.invoke(LibraryScope.ALL)
+        }
         .padding(horizontal = Dim.margin), verticalAlignment = Alignment.CenterVertically) {
-        Label(ui.scope.label, Type.strong, Modifier.weight(1f))
+        Label(label, Type.strong, Modifier.weight(1f), lines = 1)
         GlyphMark(Glyph.CLOSE, 24.dp)
     }
 }
 
 @Composable
-private fun Masthead(activity: () -> Unit, actions: HomeActions) = Column(Modifier.padding(horizontal = Dim.margin)) {
-    Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-        Image(painterResource(R.drawable.portrait), null, Modifier.size(48.dp).clip(RoundedCornerShape(11.dp)),
-            colorFilter = ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) }))
+private fun Masthead(activity: () -> Unit, actions: HomeActions, filtered: Boolean, filters: (() -> Unit)?) = Column {
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
         val upload = LocalShelfUi.current.onUpload
-        val room = LocalConfiguration.current.screenWidthDp - if (upload != null) 56 else 0
-        val wide = room >= 440
-        if (wide || room >= 390 && LocalDensity.current.fontScale <= 1f)
-            Label("Sniff Reader", if (wide) Type.book else Type.tile, Modifier.weight(1f).padding(start = 12.dp), lines = 1)
-        else Spacer(Modifier.weight(1f))
-        if (upload != null) GlyphButton(Glyph.PLUS, if (LocalShelfUi.current.publicationPending) "Check last library change" else "Upload book", upload)
-        GlyphButton(Glyph.ACTIVITY, "Activity", activity)
-        GlyphButton(Glyph.SEARCH, "Search", actions.onSearch)
-        GlyphButton(Glyph.SETTINGS, "Settings", actions.onSettings)
+        val slots = 3 + listOfNotNull(upload, filters).size
+        val inset = minOf(Dim.margin, ((maxWidth - Dim.touch * slots) / 2).coerceAtLeast(0.dp))
+        val room = maxWidth - Dim.touch * slots - inset * 2
+        val style = if (room >= 224.dp) Type.book else Type.tile
+        val name = "Sniff Reader"
+        Row(Modifier.fillMaxWidth().padding(horizontal = inset, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (room >= 48.dp) Image(painterResource(R.drawable.portrait), null, Modifier.size(48.dp).clip(RoundedCornerShape(11.dp)),
+                colorFilter = ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) }))
+            if (room >= labelSize(listOf(name), style).width + 64.dp)
+                Label(name, style, Modifier.weight(1f).padding(start = 12.dp), lines = 1)
+            else Spacer(Modifier.weight(1f))
+            if (upload != null) GlyphButton(Glyph.PLUS, if (LocalShelfUi.current.publicationPending) "Check last library change" else "Upload book", upload)
+            GlyphButton(Glyph.ACTIVITY, "Activity", activity)
+            GlyphButton(Glyph.SEARCH, "Search", actions.onSearch)
+            if (filters != null) FilterButton(filtered, filters)
+            GlyphButton(Glyph.SETTINGS, "Settings", actions.onSettings)
+        }
     }
-    Rule()
+    Box(Modifier.padding(horizontal = Dim.margin)) { Rule() }
 }
 
 @Composable
@@ -394,33 +356,18 @@ private val libraryIcons = mapOf(
 
 /** Give the tab names priority over the redundant Library heading. */
 @Composable
-private fun LibraryBar(tab: HomeTab, filtered: Boolean, browse: (HomeTab) -> Unit, filters: () -> Unit) {
+private fun LibraryBar(tab: HomeTab, browse: (HomeTab) -> Unit) {
     val views = libraryIcons.keys.toList()
     BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = Dim.margin, vertical = 8.dp)) {
-        val besideFilter = maxWidth - Dim.touch - 8.dp
-        val oneRow = Dim.touch * views.size + 8.dp
-        val inline = besideFilter >= oneRow
-        val across = if (maxWidth >= oneRow) views.size else 2
-        // Icon, gap and 4 dp on either side, plus the outline's outer padding.
+        val across = if (maxWidth >= Dim.touch * views.size + 8.dp) views.size else 2
         val label = labelSize(views.map { it.title })
-        val named = (label.width + 22.dp + 6.dp + 8.dp) * across + 8.dp
-        // Keep the outline level with Filters, including at large accessibility sizes.
-        val lineFits = label.height <= Dim.touch - 24.dp
-        val showNames = lineFits && named <= (if (inline) besideFilter else maxWidth)
-        val heading = !inline || named + labelSize(listOf("Library"), Type.screen).width + 24.dp <= besideFilter
-        @Composable fun choices(modifier: Modifier) {
-            PillTabs(views, tab, { it.title }, browse, modifier, across, libraryIcons::getValue, showNames)
-        }
-        Column {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                if (heading) Label("Library", Type.screen, if (inline) Modifier.padding(end = 24.dp) else Modifier.weight(1f), lines = 1)
-                if (inline) choices(Modifier.weight(1f))
-                GlyphButton(if (filtered) Glyph.FILTER_ON else Glyph.FILTER, "Filters", filters,
-                    Modifier.padding(start = 8.dp).drawBehind {
-                        drawCircle(Ink.Black, 19.dp.toPx(), style = Stroke(Dim.stroke.toPx()))
-                    })
-            }
-            if (!inline) choices(Modifier.fillMaxWidth().padding(top = 4.dp))
+        val named = (label.width + 36.dp) * across + 8.dp
+        val showNames = label.height <= Dim.touch - 24.dp && named <= maxWidth
+        val heading = showNames && named + labelSize(listOf("Library"), Type.screen).width + 24.dp <= maxWidth
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            if (heading)
+                Label("Library", Type.screen, Modifier.padding(end = 24.dp), lines = 1)
+            PillTabs(views, tab, { it.title }, browse, Modifier.weight(1f), across, libraryIcons::getValue, showNames)
         }
     }
 }
@@ -440,7 +387,10 @@ private fun SectionBar(name: String, action: String?, glyph: Glyph, onTap: () ->
 @Composable
 private fun HomeShelf(library: Library, online: Boolean, actions: HomeActions, newest: () -> Unit) =
     BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal = Dim.margin)) {
-        val books = library.titles
+        val ui = LocalShelfUi.current
+        val books = remember(library, ui.filterEdition) {
+            library.titles.map { it.forHome(ui.filterEdition(it.bookId)) }
+        }
         val hero = remember(books) { Recency.hero(books) }
         val recent = remember(books, hero) { BookSort.NEWEST.sort(books).filterNot { it.bookId == hero?.bookId } }
         val count = if (maxWidth < 440.dp || LocalDensity.current.fontScale > 1.25f) 2 else 3
@@ -536,26 +486,13 @@ internal fun BookGrid(books: List<LibraryBook>, list: Any, onBook: (LibraryBook)
 private fun Tile(book: LibraryBook, onBook: (LibraryBook) -> Unit) = BoxWithConstraints(
     Modifier.fillMaxSize().clickable(role = Role.Button) { onBook(book) }.padding(horizontal = 6.dp)) {
     val text = with(LocalDensity.current) { Type.tile.lineHeight.toDp() + Type.body.lineHeight.toDp() } + 16.dp
-    val width = minOf((maxHeight - text) / 1.5f, maxWidth / SQUARE).coerceAtLeast(0.dp)
+    val cellWidth = maxWidth
+    val width = minOf((maxHeight - text) / 1.5f, cellWidth / SQUARE).coerceAtLeast(0.dp)
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-        if (width >= 32.dp) BookCover(book, width, side = width * SQUARE)
+        if (width >= 32.dp) BookCover(book, width, side = width * SQUARE, cellWidth = cellWidth)
         Label(book.title, Type.tile, Modifier.padding(top = 4.dp), lines = 1, align = TextAlign.Center)
         Label(book.byline, Type.quiet, lines = 1, align = TextAlign.Center)
     }
-}
-
-fun placeName(place: Where) = when (place) {
-    Where.ANYWHERE -> "Everything"
-    Where.HERE -> "On this device"
-    Where.ELSEWHERE -> "Not on this device"
-    Where.AUDIO -> "Audiobooks"
-}
-
-fun sortName(sort: BookSort) = when (sort) {
-    BookSort.RECENT -> "Recent"
-    BookSort.NEWEST -> "Newest"
-    BookSort.TITLE -> "Title"
-    BookSort.AUTHOR -> "Author"
 }
 
 fun syncText(line: SyncLine, now: Long, audioOnly: Boolean = false): String = when (line) {

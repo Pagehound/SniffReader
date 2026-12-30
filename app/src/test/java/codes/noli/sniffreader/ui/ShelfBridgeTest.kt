@@ -88,10 +88,12 @@ class ShelfBridgeTest {
     private fun analysis(
         state: String, pending: String = "", analyze: Boolean = true, enabled: Boolean = true,
         ready: Boolean = false, downloads: Boolean = true, textHere: Boolean = true, audioHere: Boolean = true,
-        map: String? = "map", cause: String? = null,
+        map: String? = "map", cause: String? = null, canCancel: Boolean? = null, personal: Boolean = false,
     ) = remoteAnalysis(buildJsonObject {
         if (map != null && state in setOf("complete", "ready")) put("mapId", map)
         if (state.isNotEmpty()) put("analysis", buildJsonObject {
+            put("id","job")
+            if (canCancel != null) put("canCancel", canCancel)
             put("state", state)
             put("progress", if (cause == null) 19 else 0)
             if (cause != null) {
@@ -101,7 +103,7 @@ class ShelfBridgeTest {
             put("note", "Waiting for a worker")
         })
         put("analysisPending", pending)
-    }, analyze, enabled, textHere, audioHere, downloads, ready, "12:45") { sent += it }
+    }, analyze, enabled, textHere, audioHere, downloads, ready, "12:45", personal) { sent += it }
 
     @Test fun `request-only readers cannot stop or approve shared jobs`() {
         val request = analysis("", analyze = false).actions.single()
@@ -117,10 +119,25 @@ class ShelfBridgeTest {
         assertEquals("approve", sent.last())
     }
 
+    @Test fun cancellationUsesTheCurrentJobPermission() {
+        for (state in listOf("requested", "paused", "running", "queued")) {
+            val owner = analysis(state, analyze = false, canCancel = true, personal = true)
+            val cancel = owner.actions.single()
+            assertEquals(if (state == "requested") "Cancel request" else "Cancel analysis", cancel.label)
+            assertTrue(cancel.confirm)
+            cancel.run()
+            assertEquals("cancel", sent.last())
+            assertFalse(analysis(state, canCancel = false).actions.any { it.label.startsWith("Cancel") })
+        }
+        assertTrue(analysis("failed", analyze = false, canCancel = true).actions.isEmpty())
+        assertEquals("Edition mismatch", analysis("failed", cause = "mismatch").status)
+        assertEquals("Awaiting approval", analysis("requested").status)
+    }
+
     @Test fun `pending pause keeps confirmed progress without reporting paused`() {
         val pending = analysis("running", "pause", ready = true)
         assertEquals("Pause pending", pending.status)
-        assertEquals("Analyzing", pending.detail)
+        assertEquals("Matching narration", pending.detail)
         assertEquals(19, pending.percent)
         assertEquals("12:45", pending.lastChecked)
         assertTrue(pending.actions.isEmpty())
@@ -143,7 +160,7 @@ class ShelfBridgeTest {
 
     @Test fun `retry continues a failed replacement and restarting needs confirmation`() {
         val job = analysis("failed", ready = true)
-        assertEquals("Analysis failed", job.status)
+        assertEquals("Needs attention", job.status)
         assertEquals(19, job.percent)
         job.actions.single().run()
         val mismatch = analysis("failed", cause = "mismatch")
@@ -155,12 +172,14 @@ class ShelfBridgeTest {
     }
 
     @Test fun `failed checks show the last saved percentage and a single useful action`() {
-        assertEquals("Waiting for GPU memory", analysis("queued", cause = "gpu_memory").status)
+        assertEquals("Waiting to start", analysis("queued", cause = "gpu_memory").status)
+        assertEquals("Waiting for GPU memory", analysis("queued", cause = "gpu_memory").detail)
         for ((cause, status) in mapOf("model_start" to "Speech model unavailable", "gpu_start" to "GPU could not start",
             "inference" to "Speech recognition stopped", "storage" to "Storage unavailable")) {
             val job = analysis("failed", cause = cause)
             assertEquals(19, job.percent)
-            assertEquals(status, job.status)
+            assertEquals("Needs attention", job.status)
+            assertEquals(status, job.detail)
             assertEquals("Retry from checkpoint", job.actions.single().label)
         }
     }
@@ -178,8 +197,8 @@ class ShelfBridgeTest {
         val withheld = analysis("complete", map = null, analyze = false, downloads = false)
         assertEquals("Downloads unavailable", withheld.status)
         assertTrue(withheld.actions.isEmpty())
-        assertEquals("Ready on Pagehound", analysis("complete").status)
-        assertEquals("Ready for Read Along", analysis("complete", ready = true).status)
+        assertEquals("Ready", analysis("complete").status)
+        assertEquals("Ready", analysis("complete", ready = true).status)
         assertEquals("Request pending", analysis("complete", "again", analyze = false, map = null).status)
     }
 
@@ -200,16 +219,16 @@ class ShelfBridgeTest {
 
     @Test fun `a completed job can stream its recording while offering offline downloads`() {
         assertEquals("Downloads unavailable", analysis("ready", downloads = false).status)
-        assertEquals("Ready on Pagehound", analysis("ready", textHere = false).status)
-        assertEquals("Ready to stream", analysis("ready", audioHere = false).status)
+        assertEquals("Ready", analysis("ready", textHere = false).status)
+        assertEquals("Ready", analysis("ready", audioHere = false).status)
         assertEquals(RequiredDownload.AUDIOBOOK, analysis("ready", audioHere = false).required)
         assertEquals(RequiredDownload.EBOOK, analysis("ready", audioHere = false, textHere = false).required)
         assertEquals(null, analysis("ready", audioHere = false, downloads = false).required)
         assertEquals(null, analysis("ready", audioHere = false, map = null).required)
         assertEquals(null, analysis("running", audioHere = false).required)
         assertEquals(null, analysis("ready", audioHere = false, pending = "again").required)
-        assertEquals("Ready on Pagehound", analysis("ready").status)
-        assertEquals("Ready for Read Along", analysis("ready", ready = true).status)
+        assertEquals("Ready", analysis("ready").status)
+        assertEquals("Ready", analysis("ready", ready = true).status)
     }
 
     @Test fun `both places require a choice unless tied and gaps cannot be selected`() {

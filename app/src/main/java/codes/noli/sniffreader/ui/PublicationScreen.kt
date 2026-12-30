@@ -149,6 +149,7 @@ internal fun PublicationScreen(
         saving = commit
         busy = label
         message = null
+        val checkingLegacy = pending?.legacy == true
         return jobs.launch {
             try {
                 action()
@@ -161,6 +162,7 @@ internal fun PublicationScreen(
                 preview = null
                 message = when {
                     published -> "The library needs a sync."
+                    checkingLegacy -> "Couldn’t check the library. Reconnect and try again."
                     pending != null -> null
                     !upload && (code == 409 || code == 410) -> {
                         // Drop the stale review. Never retry the operation against new revisions.
@@ -208,12 +210,16 @@ internal fun PublicationScreen(
     }
     fun leave() {
         when {
-            transfer != null -> transfer?.cancel()
             saving && !published -> return
-            busy != null -> {
-                checking?.cancel()
+            transfer != null -> {
+                transfer?.cancel()
                 draft?.id?.takeIf { pending == null }?.let { id -> app.scope.launch { service.cancel(session, id) } }
                 close()
+            }
+            busy != null -> {
+                checking?.cancel()
+                // A check can be abandoned without losing the staged book or edited fields.
+                if (draft == null) close()
             }
             tracks -> tracks = false
             match != null -> match = null
@@ -262,7 +268,7 @@ internal fun PublicationScreen(
     Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.ime).onPreviewKeyEvent {
         if (it.key == Key.Escape && it.type == KeyEventType.KeyUp) { leave(); true } else false
     }) {
-        ScreenHeader(heading, ::leave)
+        ScreenHeader(heading, ::leave, lines = if (suggestion != null) 4 else 2)
         key(heading, busy, message, current?.details?.str("library"), online) {
             PagedColumn(Modifier.padding(horizontal = Dim.margin)) {
                 if (!unavailable) message?.let { Label(it, Type.strong, Modifier.padding(bottom = 16.dp)) }
@@ -276,8 +282,19 @@ internal fun PublicationScreen(
                     !online -> Label("Connect to Pagehound to continue.")
                     published -> SrButton("Sync library", { run("Updating library") { refresh(outcome) } })
                     retry != null -> {
-                        Label("Pagehound hasn’t confirmed your choice.")
-                        SrButton(retry.label, { confirm(retry) }, Modifier.padding(top = 16.dp))
+                        if (retry.legacy) {
+                            Label("Pagehound hasn’t confirmed the upload. Check your library for “${retry.body.str("title")}” before uploading again.")
+                            SrButton("Check library", {
+                                run("Updating library", commit = true) {
+                                    service.checkLegacy(session, retry) { app.library.syncHosted(session.binding) == SyncResult.OK }
+                                    draft = null
+                                    close()
+                                }
+                            }, Modifier.padding(top = 16.dp))
+                        } else {
+                            Label("Pagehound hasn’t confirmed your choice.")
+                            SrButton(retry.label, { confirm(retry) }, Modifier.padding(top = 16.dp))
+                        }
                         SrButton("Close", ::leave)
                     }
                     !initialized -> SrButton("Try again", { run("Checking permissions") { load(first = true) } })
@@ -298,7 +315,7 @@ internal fun PublicationScreen(
                         current.files.forEachIndexed { i, file -> Label("${i + 1}. $file", modifier = Modifier.padding(vertical = 8.dp)) }
                     }
                     suggestion != null && current != null && selected != null && selected.isPrivate ->
-                        MatchChoice(suggestion, art = {
+                        MatchChoice(suggestion, back = ::leave, art = {
                             PreviewArt(app.pagehound, session, "/v1/covers/" + Uri.encode(suggestion.str("item")),
                                 suggestion.str("kind") == "audio")
                         }) { action, label ->
@@ -330,7 +347,7 @@ internal fun PublicationScreen(
                             val existing = current.details.obj("existing")
                             if (existing != null) {
                                 Label("This file is already in ${selected.name}.")
-                                SrButton("Open book", {
+                                SrButton(if (selected.isPrivate) "Open book" else "Open shared edition", {
                                     run("Opening edition") {
                                         openExisting(existing.text("item"))
                                         app.scope.launch { service.cancel(session, current.id) }
@@ -348,13 +365,19 @@ internal fun PublicationScreen(
                                             refresh(service.legacyPublish(session, current, selected, name, by))
                                         } else {
                                             val final = service.review(session, current, selected, name, by)
-                                            accept(final)
                                             val result = final.details
                                             when {
-                                                result.obj("existing") != null -> Unit
+                                                result.obj("existing") != null -> accept(final)
                                                 result.bool("restoring") != restore || result.str("title") != name ||
-                                                    result.str("author") != by -> message = "Review the updated details before continuing."
-                                                result.obj("match") != null -> match = result.obj("match")
+                                                    result.str("author") != by -> {
+                                                    accept(final)
+                                                    message = "Review the updated details before continuing."
+                                                }
+                                                result.obj("match") != null -> {
+                                                    // Keep both text fields untouched when returning from this choice.
+                                                    draft = final
+                                                    match = result.obj("match")
+                                                }
                                                 else -> {
                                                     val action = if (selected.isPrivate) "keep_private" else "publish"
                                                     currentCoroutineContext().ensureActive()
@@ -367,7 +390,7 @@ internal fun PublicationScreen(
                                 }, Modifier.padding(top = 16.dp), primary = true, enabled = title.text.isNotBlank())
                             }
                         }
-                        SrButton("Cancel", ::leave, Modifier.padding(top = 12.dp))
+                        SrButton("Cancel upload", ::leave, Modifier.padding(top = 12.dp))
                     }
                 }
             }
@@ -406,13 +429,13 @@ private fun sizeText(bytes: Long) = when {
 
 internal fun matchHeading(match: JsonObject): String {
     val format = if (match.str("kind") == "audio") "audiobook" else "ebook"
-    val edition = if (match.bool("duplicate")) "this file" else "the $format"
-    return "${match.str("name")} has $edition"
+    val library = match.str("name")
+    return if (match.bool("duplicate")) "$library already has this $format" else "$library has the $format"
 }
 
 @Composable
 internal fun MatchChoice(
-    match: JsonObject,
+    match: JsonObject, back: () -> Unit,
     art: (@Composable () -> Unit)? = null, choose: (String, String) -> Unit,
 ) {
     val library = match.str("name")
@@ -435,4 +458,5 @@ internal fun MatchChoice(
         Modifier.padding(top = 16.dp).focusProperties { canFocus = true }.focusRequester(keep), primary = true)
     val label = if (duplicate) "Open shared edition" else "Share with $library"
     SrButton(label, { choose(if (duplicate) "open_shared" else "share", label) }, Modifier.padding(top = 12.dp))
+    SrButton("Back to review", back, Modifier.padding(top = 12.dp))
 }

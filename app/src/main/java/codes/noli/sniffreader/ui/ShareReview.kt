@@ -117,7 +117,10 @@ internal fun ShareReview(
                     if (metadata.bool("abridged")) Label("Abridged")
                 }
                 when (row.str("status")) {
-                    "duplicate" -> Label("Already in $library", Type.strong, Modifier.padding(top = 8.dp))
+                    "duplicate" -> {
+                        Label(if (library.isNotBlank()) "Already in $library" else "Already shared", Type.quiet)
+                        if (existing != null) Label("Open shared edition", Type.strong, Modifier.padding(top = 8.dp))
+                    }
                     "missing" -> Label("$library has this edition, but its file is missing.", Type.strong, Modifier.padding(top = 8.dp))
                 }
             }

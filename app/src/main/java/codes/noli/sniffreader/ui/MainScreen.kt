@@ -15,6 +15,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.rememberCoroutineScope
 import codes.noli.sniffreader.AppContainer
 import codes.noli.sniffreader.data.pagehound.ImportChoice
+import codes.noli.sniffreader.data.pagehound.ProgressChoice
 import codes.noli.sniffreader.data.pagehound.PAGEHOUND_IDS
 import codes.noli.sniffreader.data.pagehound.RetainedPlaces
 import kotlinx.coroutines.launch
@@ -41,6 +42,7 @@ import codes.noli.sniffreader.data.account.AbsSession
 import codes.noli.sniffreader.data.account.Session
 import codes.noli.sniffreader.domain.AudioDownload
 import codes.noli.sniffreader.domain.AudioNote
+import codes.noli.sniffreader.domain.BookFormat
 import codes.noli.sniffreader.domain.BookStep
 import codes.noli.sniffreader.domain.Genres
 import codes.noli.sniffreader.domain.LibraryBook
@@ -78,8 +80,7 @@ data class MainActions(
     /** Opens the ebook, and the voice reads from it. */
     val onReadAloud: (bookId: Long) -> Unit = {},
     val onGetBook: (bookId: Long) -> Unit = {},
-    val onMarkFinished: (bookId: Long) -> Unit = {},
-    val onMarkUnread: (bookId: Long) -> Unit = {},
+    val onProgress: suspend (ProgressChoice) -> Boolean = { false },
     val onRemove: (bookId: Long) -> Unit = {},
     val collections: CollectionActions = CollectionActions(),
     val details: DetailActions = DetailActions(),
@@ -90,6 +91,7 @@ data class MainActions(
     val onStopFolder: () -> Unit = {},
     val onAlong: (Long, AlongStart, String?) -> Unit = { _, _, _ -> },
     val onReadPair: (book: Long, item: String, fromPlayer: Boolean) -> Unit = { id, _, _ -> onRead(id) },
+    val onPrepareReset: suspend (ProgressChoice) -> ProgressChoice? = { it },
 )
 
 /** What the player and the Audiobookshelf account are doing. [open]: the player's page was asked for from outside, for the book with this id. */
@@ -113,9 +115,6 @@ data class AudioState(val playing: Playing? = null, val account: AbsSession? = n
 fun MainScreen(state: MainState, signIn: SignInState, version: String, refreshAvailable: Boolean, actions: MainActions, folderNote: FolderNote? = null, audio: AudioState = AudioState(), app: AppContainer? = null,
     retainedPlaces: RetainedPlaces? = app?.hosted?.retainedPlaces) {
     var tab by rememberSaveable { mutableStateOf(HomeTab.HOME) }
-    var shelf by rememberSaveable { mutableStateOf(Shelf.ALL) }
-    var place by rememberSaveable { mutableStateOf(Where.ANYWHERE) }
-    if (state.library.books?.none { it.away } == true && place == Where.ELSEWHERE) SideEffect { place = Where.ANYWHERE } // All are back, so the next one she removes doesn't bring that list back.
     val typed = key(state.hosted?.binding) { rememberTextFieldState() }
     /** "settings", "search", "series Throne of Flint", "book 12", "author Homer", "genre Fantasy": what's open above Home. */
     // Settings is safe to keep open while changing readers. Drop book, search and review routes.
@@ -149,11 +148,16 @@ fun MainScreen(state: MainState, signIn: SignInState, version: String, refreshAv
     val owner = ph?.takeIf { !it.expired && session.account.legacy && session.account.binding == it.binding && retainedPlaces != null }
     val folder = session.account.tree
     val books = state.library.books.orEmpty()
-    var audience by rememberSaveable(ph?.binding) { mutableStateOf(LibraryScope.ALL) }
+    var shelf by rememberSaveable(session.account.key, ph?.binding) { mutableStateOf(Shelf.ALL) }
+    var place by rememberSaveable(session.account.key, ph?.binding) { mutableStateOf(Where.ANYWHERE) }
+    if (state.library.books?.none { it.away } == true && place == Where.ELSEWHERE) SideEffect { place = Where.ANYWHERE }
+    var audience by rememberSaveable(session.account.key, ph?.binding) { mutableStateOf(LibraryScope.ALL) }
     var selection by remember(ph?.login) { mutableStateOf<List<HostedFormat>?>(null) }
     var sharingSeries by remember(ph?.login) { mutableStateOf(false) }
     val source = rememberSaveable(session.account.key, ph?.binding) { mutableStateOf<String?>(null) }
     val branch = rememberSaveable(session.account.key, ph?.binding) { mutableStateOf<String?>(null) }
+    val format = rememberSaveable(session.account.key, ph?.binding) { mutableStateOf(BookFormat.ALL) }
+    var refining by rememberSaveable(open) { mutableStateOf(false) }
     val back = { open = open.dropLast(1) }
     BackHandler(enabled = open.isNotEmpty()) { if (open.last().startsWith("listen ") && audio.playing?.on != true) actions.audio.onClose(); back() }
     // From a book in a series back to that series, not one page deeper each time.
@@ -177,6 +181,8 @@ fun MainScreen(state: MainState, signIn: SignInState, version: String, refreshAv
     val ui = bridge.copy(
         scope = if (capable) audience else LibraryScope.ALL,
         onScope = if (capable) ({ audience = it }) else null,
+        branchLabel = branch.value?.let { bridge.sharedLibraries[it] ?: "Unavailable" },
+        clearBranch = { branch.value = null },
         privateUsage = ph?.uploadOptions?.takeIf { it.enabled }?.usage(),
         onUpload = if (app != null && ph?.expired == false &&
             (!ph.uploadOptions?.destinations.isNullOrEmpty() || bridge.publicationPending))
@@ -212,17 +218,20 @@ fun MainScreen(state: MainState, signIn: SignInState, version: String, refreshAv
     }
     val fromHome = tab == HomeTab.HOME && open.firstOrNull() != "search"
     val browsingScope = if (fromHome) LibraryScope.ALL else ui.scope
-    val scoped = remember(state.library, browsingScope, ui.filterEdition) {
-        state.library.scoped(ui.copy(scope = browsingScope))
+    val browsingBranch = branch.value.takeUnless { fromHome }
+    val scoped = remember(state.library, browsingScope, browsingBranch, ui.filterEdition, ui.sharedLibraries) {
+        state.library.scoped(ui.copy(scope = browsingScope), browsingBranch)
     }
-    // Search and collections keep the audience. Library groups also keep format and reading filters.
-    val grouped = !fromHome && open.firstOrNull()?.substringBefore(' ') in listOf("author", "genre", "series")
-    val titles = if (grouped) state.library.browse(ui, source.value, branch.value,
-        place.takeIf { it in Where.choices(scoped.books.orEmpty(), state.library.audioOnly) } ?: Where.ANYWHERE, shelf)
-        else scoped.titles
+    val filtered = shelf != Shelf.ALL || format.value != BookFormat.ALL
+    val titles = remember(scoped, ui.filterEdition, fromHome, source.value, place, shelf, format.value) {
+        if (fromHome) scoped.titles
+        else scoped.filteredTitles(ui, source.value, place, shelf, format.value)
+    }
     val series = remember(titles, state.library.seriesSortNames) { SeriesRules.shelves(titles, state.library.seriesSortNames) }
     val pages = BookActions(
         onBack = back,
+        onFilters = if (fromHome) null else ({ refining = true }),
+        filtered = filtered,
         onBook = { open = open + "book ${it.bookId}" },
         // By name: a series she made gets another id once the server knows it.
         onSeries = { id -> series.firstOrNull { it.seriesId == id }?.let { go("series ${it.name}") } },
@@ -230,8 +239,8 @@ fun MainScreen(state: MainState, signIn: SignInState, version: String, refreshAv
         onCollections = { go("collections-of ${it.bookId}") },
         onDetails = { go("details ${it.bookId}") },
         onStep = { book, step -> read(book, step) },
-        onMarkFinished = { actions.onMarkFinished(it.bookId) },
-        onMarkUnread = { actions.onMarkUnread(it.bookId) },
+        onProgress = actions.onProgress,
+        onPrepareReset = actions.onPrepareReset,
         onRemove = if (folder != null && ph == null) null else ({ actions.onRemove(it.bookId) }),
         onListen = ::hear,
         onAudio = { go("audio ${it.bookId}") },
@@ -308,14 +317,18 @@ fun MainScreen(state: MainState, signIn: SignInState, version: String, refreshAv
     val live = listOf(HOME) + open.mapIndexed { i, page -> if (page.startsWith("genre ")) "$i genre" else "$i $page" }
     var kept by rememberSaveable { mutableStateOf(live) }
     LaunchedEffect(live) { (kept - live.toSet()).forEach(places::removeState); kept = live }
-    // Whatever she does in the library, the voice stays in reach at the bottom.
-    val strip = audio.playing?.takeIf { top?.startsWith("listen ") != true && !it.ended }
+    // Keep the other book's pause button reachable while it is actually playing.
+    val strip = audio.playing?.takeIf {
+        !it.ended && (top != "listen ${it.bookId}") &&
+            (it.on || top?.startsWith("listen ") != true && (shown == null || shown.bookId == it.bookId))
+    }
     @Composable fun playerStrip() {
         if (strip != null) VoiceStrip(strip, state.settings.listening.speed,
             { if (!strip.on && strip.question != null) toVoice(strip.bookId) else actions.audio.onToggle() }) { toVoice(strip.bookId) }
     }
     AlongHost(ui, { id -> books.firstOrNull { it.bookId == id } }, top) {
-    Column(Modifier.fillMaxSize()) { Box(Modifier.weight(1f)) { places.SaveableStateProvider(live.last()) {
+    Column(Modifier.fillMaxSize()) { Box(Modifier.weight(1f)) {
+    BehindSheet(refining) { places.SaveableStateProvider(live.last()) {
         val found = when (top?.substringBefore(' ')) {
             null -> HomeScreen(state.library, state.settings, tab, shelf, place, HomeActions(
                 onSync = actions.onSync,
@@ -335,7 +348,7 @@ fun MainScreen(state: MainState, signIn: SignInState, version: String, refreshAv
                 onCollection = { go("collection ${it.id}") },
                 onSearch = { typed.clearText(); open = open + "search" },
                 onAudio = { go("audio $it") },
-            ), state.now, folder != null, state.online, running, active, if (strip != null) ({ playerStrip() }) else null, source, branch)
+            ), state.now, folder != null, state.online, running, active, if (strip != null) ({ playerStrip() }) else null, source, branch, format)
             "listen" -> books.firstOrNull { it.bookId.toString() == which && it.audio != null }?.let { b ->
                 val playing = audio.playing?.takeIf { it.bookId == b.bookId }
                 if (playing?.ended == true) ReaderViewModel.afterBook(state.library.titleFor(b.bookId) ?: b, state.library.titles, state.online).let { after ->
@@ -370,7 +383,8 @@ fun MainScreen(state: MainState, signIn: SignInState, version: String, refreshAv
             "discard" -> app?.let { DiscardReview(it, back) { open = emptyList() } }
             "search" -> SearchScreen(typed, remember(titles, series, state.library.photos) { SearchIndex(titles, series, Shelves.authors(titles, series, state.library.photos)) }, pages)
             "author" -> Shelves.authors(titles, series).firstOrNull { it.name == which }?.let { AuthorScreen(it, pages) }
-            "collection" -> scoped.collections.firstOrNull { it.id.toString() == which }?.let { c ->
+            "collection" -> scoped.filteredCollections(ui, source.value, place, shelf, format.value)
+                .firstOrNull { it.id.toString() == which }?.let { c ->
                 CollectionScreen(c, state.library.collections.filter { !it.shared && it.id != c.id }.map { it.name }, actions.collections, pages)
             }
             "collections-of" -> books.firstOrNull { it.bookId.toString() == which }?.let { BookCollectionsScreen(it, state.library.collections.filter { c -> (c.id < 0) == (kotlin.math.abs(it.bookId) >= PAGEHOUND_IDS) }, actions.collections, back) }
@@ -416,8 +430,21 @@ fun MainScreen(state: MainState, signIn: SignInState, version: String, refreshAv
             }
             else -> null
         }
-        if (found == null && state.library.books != null) LaunchedEffect(open) { back() } // It's gone from the server.
+        if (found == null && state.library.books != null) {
+            val stillHere = filtered && scoped.titles.any { book -> when (top?.substringBefore(' ')) {
+                "genre" -> which in book.genres
+                "series" -> book.seriesName.equals(which, ignoreCase = true)
+                "author" -> which in book.authors
+                else -> false
+            } }
+            if (stillHere) Column {
+                ScreenHeader(which.orEmpty(), back) { pages.Filters() }
+                Label("No matches", modifier = Modifier.padding(Dim.margin))
+            } else LaunchedEffect(open) { back() } // It's gone from the server.
+        }
     } }
+    if (refining) LibraryFilters(state.library, format, shelf, { shelf = it }) { refining = false }
+    }
         if (top != null) playerStrip()
     }
     }

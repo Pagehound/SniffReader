@@ -103,4 +103,19 @@ class ReaderPlayerTest : OpenBookTesting() {
         assertFalse(player.playWhenReady)
         assertEquals(1, created)
     }
+
+    @Test fun `Read checkpoints only its recording and leaves the other book playing`() = runBlocking {
+        voice.listen(1)
+        until { player.playWhenReady }
+        player.ms = 32_100L
+        val elsewhere = service.async { voice.hush("other") }
+        until { elsewhere.isCompleted }
+        elsewhere.await()
+        assertTrue(player.playWhenReady)
+        val here = service.async { voice.hush("one") }
+        until { here.isCompleted }
+        here.await()
+        assertFalse(player.playWhenReady)
+        assertEquals(32.1, h.heard("one").seconds!!, 0.001)
+    }
 }

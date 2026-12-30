@@ -22,6 +22,15 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import codes.noli.sniffreader.data.FakeAbs
 import codes.noli.sniffreader.data.FakeCwa
 import codes.noli.sniffreader.data.Harness
+import codes.noli.sniffreader.data.PlainBox
+import codes.noli.sniffreader.data.local.ReadingStateEntity
+import codes.noli.sniffreader.data.local.TieEntity
+import codes.noli.sniffreader.data.pagehound.NativePositions
+import codes.noli.sniffreader.data.pagehound.PagehoundClient
+import codes.noli.sniffreader.data.pagehound.PagehoundStore
+import codes.noli.sniffreader.data.pagehound.ProgressAction
+import codes.noli.sniffreader.data.pagehound.ProgressCheckpoint
+import codes.noli.sniffreader.data.pagehound.ProgressScope
 import codes.noli.sniffreader.domain.ReadStatus
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
@@ -173,6 +182,114 @@ class VoiceTest {
         voice.listen(1); until("the question") { now?.question != null }
         assertFalse(player.playWhenReady); assertEquals(40.0, now!!.at, 0.0)
         voice.answer(now!!.question!!, true); until("it plays there") { now?.on == true }; assertEquals(600_000, player.ms); assertNull(now!!.question)
+    }
+
+    @Test fun progressWaitsForTheFinalFractionOfASecondAndIgnoresLatePlayerCallbacks() = test {
+        listen("First")
+        reads(10)
+        player.ms += 4_321
+        val expected = h.heard("one").localRevision
+        val result = scope.async {
+            voice.beforeProgress("one", expected) { drained ->
+                assertNull(now)
+                assertEquals(h.heard("one").localRevision, drained)
+                assertEquals(14.321, h.heard("one").seconds!!, .001)
+                true
+            }
+        }
+        until("player drained") { result.isCompleted }
+        assertTrue(result.await())
+        player.ms += 1_000
+        voice.pause()
+        pass(10_000)
+        settle()
+        assertEquals(14.321, h.heard("one").seconds!!, .001)
+    }
+
+    private suspend fun playingPair(): NativePositions {
+        listen("First")
+        reads(10)
+        until("first checkpoint") { h.heard("one").seconds == 10.0 }
+        val http = okhttp3.OkHttpClient.Builder().addInterceptor { error("Unexpected request") }.build()
+        val client = PagehoundClient(http, h.accountData, PlainBox)
+        val positions = NativePositions(h.db, client, PagehoundStore(h.db, client), h.accounts, h.queue)
+        h.listening.native = positions
+        h.progress.native = positions
+        val before = h.heard("one")
+        h.dao.saveState(ReadingStateEntity(h.key, 1, "page", .2, ReadStatus.READING, localRevision = 4))
+        h.audio.upsertTie(TieEntity(h.key, "one", 4, before.localRevision, 12, before.seconds))
+        return positions
+    }
+
+    @Test fun aFinishTapSatisfiedByTheFinalCheckpointKeepsTheNaturalCompletions() = test {
+        val positions = playingPair()
+        val choice = positions.progressOptions(1)!!.choices().single {
+            it.scope == ProgressScope.BOTH && it.action == ProgressAction.FINISH
+        }
+        player.ms = 993_000
+        val checkpoint = ProgressCheckpoint(choice)
+        val result = scope.async {
+            voice.beforeProgress(choice.shown.recording, choice.shown.audio!!.localRevision, checkpoint) {
+                checkpoint.finishedNaturally
+            }
+        }
+        until("finished in the credits") { result.isCompleted }
+        assertTrue(result.await())
+        assertNull(checkpoint.saved)
+        assertEquals(ReadStatus.FINISHED, h.dao.state(h.key, 1)!!.status)
+        assertEquals(ReadStatus.FINISHED, h.heard("one").status)
+        assertTrue(h.heard("one").finishedAt != null)
+        assertTrue(h.dao.state(h.key, 1)!!.finishedAt != null)
+    }
+
+    @Test fun resetDuringTheCreditsCapturesBothLocalCompletionsOnTheFirstTap() = test {
+        val positions = playingPair()
+        val reset = positions.progressOptions(1)!!.choices().single {
+            it.scope == ProgressScope.AUDIOBOOK && it.action == ProgressAction.RESET
+        }
+        player.ms = 993_000
+        val checkpoint = ProgressCheckpoint(reset)
+        val result = scope.async {
+            voice.beforeProgress(reset.shown.recording, reset.shown.audio!!.localRevision, checkpoint) {
+                checkpoint.saved != null
+            }
+        }
+        until("final checkpoint in the credits") { result.isCompleted }
+        assertTrue(result.await())
+        val question = checkNotNull(checkpoint.saved)
+        assertFalse(checkpoint.finishedNaturally)
+        assertEquals(ReadStatus.FINISHED, question.shown.page!!.status)
+        assertEquals(ReadStatus.FINISHED, question.shown.audio!!.status)
+        assertTrue(positions.changeProgress(question))
+        assertEquals(ReadStatus.FINISHED, h.dao.state(h.key, 1)!!.status)
+        assertEquals(ReadStatus.NOT_STARTED, h.heard("one").status)
+    }
+
+    @Test fun ebookResetFreezesThePlayingPairUntilConfirmationEvenPastTheNextTenSecondSave() = test {
+        val positions = playingPair()
+        val reset = positions.progressOptions(1)!!.choices().single {
+            it.scope == ProgressScope.EBOOK && it.action == ProgressAction.RESET
+        }
+        player.ms += 4_321
+        val checkpoint = ProgressCheckpoint(reset)
+        val result = scope.async {
+            voice.beforeProgress(reset.shown.recording, reset.shown.audio!!.localRevision, checkpoint) {
+                checkpoint.saved != null
+            }
+        }
+        until("paused and saved") { result.isCompleted }
+        assertTrue(result.await())
+        val question = checkNotNull(checkpoint.saved)
+        assertFalse(player.playWhenReady)
+        assertNull(now)
+        assertEquals(14.321, h.heard("one").seconds!!, .001)
+        player.ms += 11_000
+        pass(11_000)
+        settle()
+        assertEquals(question.shown, positions.progressOptions(1))
+        assertTrue(positions.changeProgress(question))
+        assertEquals(ReadStatus.NOT_STARTED, h.dao.state(h.key, 1)!!.status)
+        assertEquals(14.321, h.heard("one").seconds!!, .001)
     }
 
     @Test fun `a mark while it plays wins over the player`() = test {

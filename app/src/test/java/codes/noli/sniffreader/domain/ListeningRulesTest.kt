@@ -93,7 +93,8 @@ class ListeningRulesTest {
         val s = ListeningRules.heard(at(900.0), 990.5, length, 9)
         assertEquals(ReadStatus.FINISHED, s.status); assertEquals(9L, s.finishedAt)
         assertEquals(s, ListeningRules.heard(s, 995.0, length, 10))
-        assertEquals(ReadStatus.READING, ListeningRules.heard(at(900.0), 990.0, length, 9).status)
+        assertEquals(ReadStatus.READING, ListeningRules.heard(at(900.0), 989.999, length, 9).status)
+        assertEquals(ReadStatus.FINISHED, ListeningRules.heard(at(900.0), 990.0, length, 9).status)
     }
 
     @Test fun `heard again it stays a book she has finished, until it's marked unread`() {
@@ -139,7 +140,31 @@ class ListeningRulesTest {
         ListeningRules.heard(at(300.0).copy(onlyFollowed = true, backdate = true), 300.0, 1000.0, 7).let { assertFalse(it.onlyFollowed); assertFalse(it.backdate) }
         // Nothing known here, and it plays: a place that comes now waits. One at the start doesn't matter.
         assertEquals(6, ListeningRules.applyGet(ListeningState(), server(900.0), playing = true).row); ListeningRules.applyGet(ListeningState(), server(.5), playing = true).let { assertEquals(3, it.row); assertEquals(0, it.state.localRevision); assertEquals(null, it.state.seconds); assertEquals(server(.5), it.state.lastServer) };  assertEquals(3, ListeningRules.applyGet(ListeningState(), server(900.0)).row)
-        assertEquals(0.0, ListeningRules.begin(at(1000.0).copy(status = ReadStatus.FINISHED), 1000.0), 0.0); assertEquals(999.0, ListeningRules.begin(at(5000.0), 1000.0), 0.0); assertEquals(0.0, ListeningRules.begin(ListeningState(), 0.0), 0.0)
+        assertEquals(0.0, ListeningRules.begin(at(1000.0).copy(status = ReadStatus.FINISHED), 1000.0), 0.0)
+        assertEquals(0.0, ListeningRules.begin(at(5000.0), 1000.0), 0.0)
+        assertEquals(0.0, ListeningRules.begin(ListeningState(), 0.0), 0.0)
+    }
+
+    @Test fun manualCompletionRetainsExactSecondsAndNaturalEndReplaysAfterUnfinish() {
+        val marked = at(713.625).copy(status = ReadStatus.FINISHED)
+        assertEquals(713.625, ListeningRules.begin(marked, length), 0.0)
+        assertEquals(marked, ListeningRules.heard(marked, 713.625, length, 9))
+        assertEquals(length, ListeningRules.heard(marked, 997.0, length, 9).seconds!!, 0.0)
+        assertEquals(0.0, ListeningRules.begin(at(990.1), length), 0.0)
+        assertEquals(0.0, ListeningRules.begin(at(990.0), length), 0.0)
+        assertEquals(989.999, ListeningRules.begin(at(989.999), length), 0.0)
+        assertEquals(0.0, ListeningRules.begin(at(1000.0), length), 0.0)
+    }
+
+    @Test fun shortRecordingEndsAtItsDurationAndNeverEarlier() {
+        for (duration in listOf(5.0, 10.0, 12.5, 15.0)) {
+            assertFalse(ListeningRules.isEnd(duration - .001, duration))
+            assertTrue(ListeningRules.isEnd(duration, duration))
+            assertEquals(duration - .001, ListeningRules.begin(at(duration - .001), duration), 0.0)
+            assertEquals(0.0, ListeningRules.begin(at(duration), duration), 0.0)
+            assertFalse(ListeningRules.isEnd(ListeningRules.lastJump(duration), duration))
+        }
+        assertTrue(ListeningRules.isEnd(5.125, 15.125))
     }
 
     @Test fun `chapters and times in words`() {

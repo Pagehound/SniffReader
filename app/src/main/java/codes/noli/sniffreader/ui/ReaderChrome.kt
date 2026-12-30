@@ -179,8 +179,32 @@ internal fun Steps(size: Int, count: Int) =
     }
 
 @Composable
-fun ContentsScreen(rows: List<ContentsRow>, onPick: (Int) -> Unit, onBack: () -> Unit) = Column(Modifier.fillMaxSize().sheet()) {
-    ScreenHeader("Contents", onBack)
+fun ContentsScreen(
+    rows: List<ContentsRow>, onPick: (Int) -> Unit, onBack: () -> Unit, bookId: Long? = null,
+    audio: Boolean = false, chapterControls: @Composable () -> Unit = {},
+) {
+    val ui = LocalShelfUi.current
+    var marks by remember(bookId, audio) { mutableStateOf(false) }
+    var capture by remember(bookId, audio) { mutableStateOf<MarkCapture?>(null) }
+    Box(Modifier.fillMaxSize().sheet()) {
+        BehindSheet(marks) {
+            Column(Modifier.fillMaxSize()) {
+                ScreenHeader("Contents", onBack) {
+                    if (bookId != null) GlyphButton(Glyph.BOOKMARK, "Bookmarks", {
+                        capture = ui.capture(bookId, audio)
+                        marks = true
+                    })
+                }
+                chapterControls()
+                ContentsRows(rows, onPick)
+            }
+        }
+        if (marks && bookId != null) BookmarkSheet(bookId, capture) { marks = false }
+    }
+}
+
+@Composable
+private fun androidx.compose.foundation.layout.ColumnScope.ContentsRows(rows: List<ContentsRow>, onPick: (Int) -> Unit) {
     val start = rows.indexOfFirst { it.current }.coerceAtLeast(0)
     val page = remember { mutableIntStateOf(-1) }
     PagedGrid(rows.indices.toList(), Across.LIST, 68.dp, page, Modifier.weight(1f).padding(horizontal = Dim.margin), startAt = start) { i ->

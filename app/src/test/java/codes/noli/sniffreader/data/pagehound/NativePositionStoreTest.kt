@@ -17,6 +17,7 @@ import codes.noli.sniffreader.data.local.BookEntity
 import codes.noli.sniffreader.data.local.DownloadState
 import codes.noli.sniffreader.data.local.ReadingStateEntity
 import codes.noli.sniffreader.data.local.RecordingEntity
+import codes.noli.sniffreader.data.local.TieEntity
 import codes.noli.sniffreader.data.remote.AbsClient
 import codes.noli.sniffreader.data.remote.CwaClient
 import codes.noli.sniffreader.domain.OnePlace
@@ -451,6 +452,307 @@ class NativePositionStoreTest {
         assertTrue(positions.bookmarks(book).isEmpty())
         assertFalse(positions.go(mark))
         assertFalse(positions.remove(mark))
+    }
+
+    private suspend fun action(scope: ProgressScope, action: ProgressAction, id: Long = book) =
+        positions.progressOptions(id)!!.choices().single { it.scope == scope && it.action == action }
+
+    private suspend fun supported(mode: String = "together") {
+        val anchor = NativeAnchors.page(page(.45), "words", null).patch {
+            put("revision", 2); put("finished", false); put("updated", 1234)
+        }
+        install(text.patch {
+            put("progressActionsV1", true); put("place", anchor); put("tied", true); put("follow", mode)
+        }, sound.patch {
+            put("progressActionsV1", true); put("tied", true); put("follow", mode)
+            put("place", sound.obj("place")!!.patch { put("seconds", 150.125); put("updated", 2345); put("revision", 8) })
+        })
+    }
+
+    @Test fun manualMarksKeepExactPlacesAndTieAcrossOfflineReopen() = runBlocking {
+        supported()
+        val original = dao.entry(s.binding, "e")!!.confirmed.obj("place")!!
+        val heardBefore = heard()
+        assertTrue(positions.changeProgress(action(ProgressScope.EBOOK, ProgressAction.FINISH)))
+        val queued = pending().single()
+        assertEquals("progress", queued.kind)
+        assertEquals("finish", queued.wire.str("action"))
+        assertFalse(queued.wire.bool("both"))
+        assertTrue("both" in queued.wire)
+        assertEquals(2L, queued.wire.long("base"))
+        assertEquals(8L, queued.wire.long("otherBase"))
+        assertEquals("tracks", queued.wire.str("otherGeneration"))
+        assertEquals(5L, queued.wire.long("pairRevision"))
+        assertFalse("anchor" in queued.wire)
+        assertEquals(heardBefore, heard())
+        val entry = dao.entry(s.binding, "e")!!.json
+        assertTrue(entry.bool("tied"))
+        val place = entry.obj("place")!!
+        assertTrue(place.bool("manual"))
+        assertEquals(original.obj("anchor"), place.obj("anchor"))
+        assertEquals(1234L, place.long("updated"))
+        supported()
+        val open = progress.open(book, this)!!
+        assertEquals(ReadStatus.FINISHED, read().status)
+        assertEquals(OpenAt.Local(page(.45).locatorJson, .45), open.target.value!!.at)
+        open.close()
+        assertTrue(positions.changeProgress(action(ProgressScope.EBOOK, ProgressAction.UNFINISHED)))
+        assertEquals(ReadStatus.READING, read().status)
+        assertEquals(.45, read().totalProgression, 0.0)
+        assertEquals(heardBefore, heard())
+        assertTrue(positions.changeProgress(action(ProgressScope.AUDIOBOOK, ProgressAction.FINISH)))
+        assertNull(listening.heard(voice, 160.0, heardBefore.localRevision))
+        assertEquals(150.125, heard().seconds!!, 0.0)
+        assertEquals(150.125, listening.started(voice, 300.0)!!.at, 0.0)
+        listening.playing = null
+        assertTrue(positions.changeProgress(action(ProgressScope.AUDIOBOOK, ProgressAction.UNFINISHED)))
+        assertFalse(heard().isDone)
+        assertEquals(150.125, heard().seconds!!, 0.0)
+        assertEquals(4, pending().size)
+    }
+
+    @Test fun explicitBothKeepsPlacesAndLostReceiptReplaysOriginalId() = runBlocking {
+        supported("ask")
+        assertTrue(positions.changeProgress(action(ProgressScope.BOTH, ProgressAction.FINISH)))
+        val op = pending().single()
+        assertTrue(op.wire.bool("both"))
+        assertEquals(.45, read().totalProgression, 0.0)
+        assertEquals(150.125, heard().seconds!!, 0.0)
+        val page = dao.entry(s.binding, "e")!!.confirmed.obj("place")!!.patch {
+            put("revision", 3); put("finished", true); put("manual", true)
+        }
+        val recording = dao.entry(s.binding, "a")!!.confirmed.obj("place")!!.patch {
+            put("revision", 9); put("finished", true); put("manual", true)
+        }
+        respond = { assertEquals(op.wire, it); throw IOException("receipt lost") }
+        assertTrue(runCatching { store.flush(s) }.exceptionOrNull() is IOException)
+        assertTrue(pending().single().attempted)
+        respond = {
+            assertEquals(op.wire, it)
+            """{"revision":3,"place":$page,"otherRevision":9,"otherPlace":$recording,"tied":true}"""
+        }
+        assertEquals(1, store.flush(s))
+        assertTrue(pending().isEmpty())
+        assertEquals(page, dao.entry(s.binding, "e")!!.confirmed.obj("place"))
+        assertEquals(recording, dao.entry(s.binding, "a")!!.confirmed.obj("place"))
+        val reopened = progress.open(book, this)!!
+        assertEquals(OpenAt.Local(page(.45).locatorJson, .45), reopened.target.value!!.at)
+        reopened.close()
+        assertEquals(150.125, listening.started(voice, 300.0)!!.at, 0.0)
+        listening.playing = null
+    }
+
+    @Test fun singleResetKeepsCompanionAndBookmarksWhileNaturalEndReplaysFromZero() = runBlocking {
+        supported("apart")
+        assertTrue(positions.addPage(book, page(.1)))
+        val companion = read()
+        assertTrue(positions.changeProgress(action(ProgressScope.AUDIOBOOK, ProgressAction.RESET)))
+        val reset = pending().last()
+        assertEquals("a", reset.item)
+        assertEquals("reset", reset.wire.str("action"))
+        assertFalse(reset.wire.bool("both"))
+        assertEquals(companion, read())
+        assertEquals(0.0, heard().seconds!!, 0.0)
+        assertEquals(1, positions.bookmarks(book).size)
+        listening.heard(voice, 300.0, heard().localRevision)
+        assertEquals("complete", pending().last().wire.str("action"))
+        assertEquals("place", pending().last().kind)
+        assertTrue(positions.changeProgress(action(ProgressScope.AUDIOBOOK, ProgressAction.UNFINISHED)))
+        assertEquals(300.0, heard().seconds!!, 0.0)
+        assertEquals(0.0, listening.started(voice, 300.0)!!.at, 0.0)
+        listening.playing = null
+    }
+
+    @Test fun downgradeHoldsSingleResetAndNeverReissuesItAsLegacyPairedReset() = runBlocking {
+        supported()
+        val choice = action(ProgressScope.AUDIOBOOK, ProgressAction.RESET)
+        assertTrue(positions.changeProgress(choice))
+        install()
+        val op = pending().single()
+        assertEquals("progress", op.kind)
+        assertTrue(op.error != null)
+        assertEquals(0, store.flush(s))
+        assertFalse(positions.changeProgress(choice))
+        assertEquals(150.0, heard().seconds!!, 0.0)
+        assertTrue(runCatching { store.resolve(s.binding, op.id, true) }.isFailure)
+        store.resolve(s.binding, op.id, false)
+        val only = positions.progressOptions(book)!!.choices().single()
+        assertEquals(ProgressScope.BOTH, only.scope)
+        assertEquals(ProgressAction.RESET, only.action)
+        assertTrue(positions.changeProgress(only))
+        assertEquals("place", pending().single().kind)
+        assertEquals("reset", pending().single().wire.str("action"))
+    }
+
+    @Test fun aNaturalAudioFinishAloneCannotSatisfyARequestForBoth() = runBlocking {
+        supported("apart")
+        val start = listening.started(voice, 300.0)!!
+        val checkpoint = ProgressCheckpoint(action(ProgressScope.BOTH, ProgressAction.FINISH))
+        listening.heard(voice, 295.0, start.state.localRevision, checkpoint)!!
+        listening.playing = null
+        assertFalse(checkpoint.finishedNaturally)
+        assertNull(checkpoint.saved)
+        assertEquals(ReadStatus.READING, read().status)
+        assertEquals(ReadStatus.FINISHED, heard().status)
+        assertEquals("complete", pending().single().wire.str("action"))
+    }
+
+    @Test fun onlyTheReceiptForTheFinalListenCanAdvanceTheResetConfirmation() = runBlocking {
+        supported("apart")
+        val start = listening.started(voice, 300.0)!!
+        val checkpoint = ProgressCheckpoint(action(ProgressScope.EBOOK, ProgressAction.RESET))
+        listening.heard(voice, 157.875, start.state.localRevision, checkpoint)!!
+        listening.playing = null
+        listening.send(voice)
+        val question = checkNotNull(checkpoint.saved)
+        val listen = pending().single()
+        assertEquals(listen.id, question.shown.pendingListen)
+        respond = { """{"revision":9}""" }
+        assertEquals(1, store.flush(s))
+        val acknowledged = positions.progressOptions(book)!!
+        assertEquals(listen.id, acknowledged.acceptedListen)
+        assertTrue(question.current(acknowledged) != null)
+        assertNull(question.current(acknowledged.copy(acceptedListen = "another listen")))
+        assertTrue(positions.changeProgress(question))
+        assertEquals(9L, pending().single().wire.long("otherBase"))
+        assertEquals(157.875, heard().seconds!!, 0.0)
+    }
+
+    @Test fun aNewerPageCannotBeAbsorbedByTheFinalPlayerSave() = runBlocking {
+        supported("apart")
+        val start = listening.started(voice, 300.0)!!
+        val shown = action(ProgressScope.BOTH, ProgressAction.FINISH)
+        val left = dao.entry(s.binding, "e")!!.confirmed
+        val right = dao.entry(s.binding, "a")!!.confirmed
+        install(left.patch { put("place", left.obj("place")!!.patch { put("revision", 3) }) }, right)
+        val checkpoint = ProgressCheckpoint(shown)
+        listening.heard(voice, 157.875, start.state.localRevision, checkpoint)!!
+        listening.playing = null
+        assertNull(checkpoint.saved)
+        assertFalse(positions.changeProgress(shown))
+        assertEquals("listen", pending().single().wire.str("action"))
+        assertEquals(157.875, heard().seconds!!, 0.0)
+    }
+
+    @Test fun stalePairOrPositionCannotBeRetargeted() = runBlocking {
+        supported()
+        val shown = action(ProgressScope.BOTH, ProgressAction.RESET)
+        val left = dao.entry(s.binding, "e")!!.confirmed
+        val right = dao.entry(s.binding, "a")!!.confirmed
+        install(left.patch { put("pairRevision", 6) }, right)
+        assertFalse(positions.changeProgress(shown))
+        assertTrue(pending().isEmpty())
+        val current = action(ProgressScope.EBOOK, ProgressAction.RESET)
+        assertTrue(positions.changeProgress(current))
+        install(left.patch { put("pairRevision", 6) }, right.patch {
+            put("place", right.obj("place")!!.patch { put("revision", 9); put("seconds", 88.0) })
+        })
+        assertTrue(pending().single().error != null)
+        assertEquals(88.0, heard().seconds!!, 0.0)
+        assertEquals(ReadStatus.READING, read().status)
+        assertEquals(0, store.flush(s))
+    }
+
+    @Test fun oldStandaloneRecordingOffersOnlyItsOwnResetAndKeepsTheLegacyWireShape() = runBlocking {
+        install(JsonObject(text - "pair"), JsonObject(sound - "pair"))
+        val id = voice.removePrefix("ph:").toLong()
+        h.dao.insertBook(bookRow(id).copy(hasText = false))
+        h.audio.setBook(a.key, voice, id, separated = false)
+        val option = positions.progressOptions(id)!!.choices().single()
+        assertEquals(ProgressScope.AUDIOBOOK, option.scope)
+        assertEquals(ProgressAction.RESET, option.action)
+        assertTrue(positions.changeProgress(option))
+        val op = pending().single()
+        assertEquals("place", op.kind)
+        assertNull(op.other)
+        assertEquals("first", op.wire.obj("anchor")!!.str("sha256"))
+        assertEquals(0.0, op.wire.num("seconds"), 0.0)
+        assertFalse("both" in op.wire)
+    }
+
+    @Test fun standaloneEbookUsesNoCompanionAndTheNextTurnSupersedesItsManualMark() = runBlocking {
+        h.audio.deleteRecording(a.key, voice)
+        supported()
+        val standalone = JsonObject(dao.entry(s.binding, "e")!!.confirmed - "pair")
+        val other = JsonObject(dao.entry(s.binding, "a")!!.confirmed - "pair")
+        install(standalone, other)
+        val choices = positions.progressOptions(book)!!.choices()
+        assertTrue(choices.all { it.scope == ProgressScope.EBOOK })
+        assertTrue(positions.changeProgress(choices.single { it.action == ProgressAction.FINISH }))
+        val mark = pending().single()
+        assertNull(mark.other)
+        assertFalse(mark.wire.bool("both"))
+        assertFalse("otherGeneration" in mark.wire || "otherBase" in mark.wire)
+        val open = progress.open(book, this)!!
+        open.landed(open.target.value!!, page(.45))
+        assertTrue(open.turn())
+        open.report(page(.55))
+        open.close()
+        assertEquals("read", pending().last().wire.str("action"))
+        assertFalse(pending().last().wire.bool("finished"))
+        assertFalse(dao.entry(s.binding, "e")!!.json.obj("place")!!.bool("manual"))
+        assertEquals(ReadStatus.READING, read().status)
+        assertEquals(.55, read().totalProgression, 0.0)
+    }
+
+    @Test fun localPairPreservesTimeTieAndBookmarksWithoutCreatingServerOperations() = runBlocking {
+        h.dao.insertBook(bookRow(18))
+        val item = "folder:local"
+        h.audio.insert(h.audio.recording(a.key, voice)!!.copy(itemId = item, bookId = 18))
+        val page = ProgressState(page(.31).locatorJson, 1, .31, ReadStatus.READING)
+        h.dao.saveState(ReadingStateEntity.of(a.key, 18, page))
+        val before = listening.heard(item, 40.125, 0)!!
+        h.audio.upsertTie(TieEntity(a.key, item, page.localRevision, before.localRevision, 118, 40.125))
+        assertTrue(positions.addPage(18, page(.42)))
+        assertTrue(positions.changeProgress(action(ProgressScope.BOTH, ProgressAction.FINISH, 18)))
+        val done = listening.state(a.key, item)
+        assertEquals(40.125, done.seconds!!, 0.0)
+        assertEquals(ReadStatus.FINISHED, done.status)
+        assertEquals(done.localRevision, h.audio.tie(a.key, item)!!.audioRevision)
+        assertTrue(positions.changeProgress(action(ProgressScope.AUDIOBOOK, ProgressAction.UNFINISHED, 18)))
+        assertEquals(40.125, listening.state(a.key, item).seconds!!, 0.0)
+        assertEquals(ReadStatus.FINISHED, h.dao.state(a.key, 18)!!.status)
+        assertTrue(positions.changeProgress(action(ProgressScope.EBOOK, ProgressAction.RESET, 18)))
+        assertEquals(40.125, listening.state(a.key, item).seconds!!, 0.0)
+        assertEquals(1, positions.bookmarks(18).size)
+        assertTrue(pending().isEmpty())
+    }
+
+    @Test fun localBookPreservesItsExactLocatorAndNeverQueuesAnOperation() = runBlocking {
+        h.dao.insertBook(bookRow(17))
+        h.dao.saveState(ReadingStateEntity.of(a.key, 17, ProgressState(
+            page(.27).locatorJson, 1, .27, ReadStatus.READING)))
+        assertTrue(positions.changeProgress(action(ProgressScope.EBOOK, ProgressAction.FINISH, 17)))
+        val reopened = progress.open(17, this)!!
+        assertEquals(OpenAt.Local(page(.27).locatorJson, .27), reopened.target.value!!.at)
+        reopened.close()
+        assertTrue(positions.changeProgress(action(ProgressScope.EBOOK, ProgressAction.UNFINISHED, 17)))
+        assertEquals(.27, h.dao.state(a.key, 17)!!.totalProgression, 0.0)
+        assertTrue(positions.changeProgress(action(ProgressScope.EBOOK, ProgressAction.RESET, 17)))
+        assertNull(h.dao.state(a.key, 17)!!.locatorJson)
+        assertTrue(pending().isEmpty())
+    }
+
+    @Test fun localManualFinishSurvivesReopenButOnlyUntilANewActualTurn() = runBlocking {
+        h.dao.insertBook(bookRow(17))
+        h.dao.saveState(ReadingStateEntity.of(a.key, 17, ProgressState(
+            page(.27).locatorJson, 1, .27, ReadStatus.READING)))
+        assertTrue(positions.changeProgress(action(ProgressScope.EBOOK, ProgressAction.FINISH, 17)))
+        val opened = progress.open(17, this)!!
+        opened.landed(opened.target.value!!, page(.27))
+        opened.report(page(.27))
+        opened.close()
+        assertEquals(ReadStatus.FINISHED, h.dao.state(a.key, 17)!!.status)
+        val resumed = progress.open(17, this)!!
+        resumed.landed(resumed.target.value!!, page(.27))
+        assertTrue(resumed.turn())
+        resumed.report(page(.35))
+        resumed.close()
+        val next = h.dao.state(a.key, 17)!!
+        assertEquals(ReadStatus.READING, next.status)
+        assertEquals(page(.35).locatorJson, next.locatorJson)
+        assertFalse(next.markPending)
+        assertTrue(pending().isEmpty())
     }
 
     @Test fun `a legacy baseline opens offline and a folder bookmark stays local`() = runBlocking {

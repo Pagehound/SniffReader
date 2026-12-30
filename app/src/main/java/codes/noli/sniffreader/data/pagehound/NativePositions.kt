@@ -212,7 +212,7 @@ internal fun ListeningState.accepted(place: JsonObject, seconds: Double): Listen
     val moved = (this.seconds ?: 0.0) != seconds || this.status != status
     return copy(
         seconds = seconds.takeIf { place.long("revision") > 0 || it > 0 || status == ReadStatus.FINISHED },
-        status = status, wasFinished = status == ReadStatus.READING && isDone,
+        status = status, wasFinished = false,
         finishedAt = finishedAt.takeIf { !moved }, hydrated = true, dirty = false, markPending = false,
         onlyFollowed = place.bool("derived"), sending = null, backdate = false, conflict = null,
         localRevision = if (moved) localRevision + 1 else localRevision,
@@ -227,7 +227,8 @@ internal fun ProgressState.accepted(place: JsonObject, local: Place?): ProgressS
         place.reading() -> ReadStatus.READING
         else -> ReadStatus.NOT_STARTED
     }
-    val total = if (status == ReadStatus.FINISHED) 1.0 else local?.totalProgression ?: place.obj("anchor")?.num("total") ?: 0.0
+    val total = if (status == ReadStatus.FINISHED && !place.bool("manual")) 1.0
+        else local?.totalProgression ?: place.obj("anchor")?.num("total") ?: 0.0
     val moved = local?.locatorJson != locatorJson || this.status != status || total != totalProgression
     return ProgressState(
         locatorJson = local?.locatorJson, spineIndex = local?.spineIndex, totalProgression = total,
@@ -302,8 +303,8 @@ class NativePositions(
         val pageState = if (audioState == null) library.state(account.key, e.bookId)?.toState() ?: ProgressState() else null
         val dirty = audioState?.dirty == true || pageState?.dirty == true
         val pending = e.hasLocalPlace()
-        val provisional = pending && place.bool("derived")
-        val restoring = pending && (reviewed || place.bool("restoring"))
+        val provisional = pending && place.bool("derived") && !place.bool("_progress")
+        val restoring = pending && (reviewed || place.bool("restoring") || place.bool("_progress"))
         val key = "projected:" + e.item
         val previous = dao.local(e.binding, key)?.json
         val wasProvisional = previous?.containsKey("parent") == true
@@ -426,16 +427,20 @@ class NativePositions(
             check(library.book(account.key, bookId) != null)
             val now = library.state(account.key, bookId)?.toState() ?: ProgressState()
             check(now.localRevision == before.localRevision)
+            // Opening a finished ebook isn't a turn. Only a fresh direct move supersedes
+            // the revision-bound manual mark, including while that mark is still queued.
+            val moved = if (action in setOf("read", "bookmark", "rewind") && latest.current().bool("manual"))
+                state.copy(status = ReadStatus.READING, finishedAt = null, markPending = false) else state
             if (fields != null) {
                 val kind = if (action == "read" && state.totalProgression < before.totalProgression) "rewind" else action!!
                 val payload = buildJsonObject {
                     fields.forEach { (k, v) -> put(k, v) }
-                    put("finished", state.status == ReadStatus.FINISHED)
+                    put("finished", moved.status == ReadStatus.FINISHED)
                     put("action", kind)
                 }
                 enqueuePlace(account, latest, payload, latest.base() ?: e.revision().takeIf { it != latest.revision() })
             }
-            val saved = if (fields == null) state.copy(dirty = before.dirty) else state
+            val saved = if (fields == null) state.copy(dirty = before.dirty) else moved
             library.saveState(ReadingStateEntity.of(account.key, bookId, saved))
             alongside()
         }
@@ -543,7 +548,7 @@ class NativePositions(
     /** Downloads can be removed while the process is away. Never resume a cached projection on
      * changed media. Removing the local overlay leaves the direct operation and its bases intact. */
     private suspend fun PagehoundEntry.checkedPreview(account: Account): PagehoundEntry {
-        if (!hasLocalPlace() || !current().bool("derived")) return this
+        if (!hasLocalPlace() || !current().bool("derived") || current().bool("_progress")) return this
         val parent = dao.change(binding, current().text("parent"))
         val cue = parent?.body?.obj("_follow")
         val recording = if (kind == "audio") audio.recording(account.key, audioId) else audio.recordingOf(account.key, bookId)
@@ -672,8 +677,9 @@ class NativePositions(
     private suspend fun acknowledged(op: PagehoundChange, receipt: JsonObject) {
         // A compact receipt can remove the last pending listen without supplying an updated
         // time. Remember it only for this exact pair of revisions, in the receipt transaction.
-        if (op.other != null && "seconds" in op.body && op.body.str("action") in setOf("listen", "rewind", "bookmark")) {
+        if ("seconds" in op.body && op.body.str("action") in setOf("listen", "rewind", "bookmark")) {
             dao.putLocal(LocalPreferences(op.binding, "lastListen:" + op.item, buildJsonObject {
+                put("operation", op.id)
                 put("revision", receipt.long("revision"))
                 put("otherBase", receipt.str("otherRevision").toLongOrNull() ?: op.body.long("otherBase"))
                 put("other", op.other)
@@ -712,6 +718,132 @@ class NativePositions(
         return dao.pending(s.binding).any { op ->
             (op.kind == "import" || op.error != null && op.kind.resource == "place") &&
                 records.any { it.item == op.item || it.item == op.other }
+        }
+    }
+
+    /** The selected book is the only one that needs its progress menu. Never treat a
+     * missing hosted row as a folder file, or a speculative join as a confirmed pair. */
+    internal suspend fun progressOptions(book: Long): ProgressOptions? = transaction {
+        val a = accounts.current() ?: return@transaction null
+        val session = client.current()
+        if (session?.binding != a.binding || hasConflict(book)) return@transaction null
+        val b = library.book(a.key, book) ?: return@transaction null
+        val r = audio.recordingOf(a.key, book)
+        val text = if (b.hasText) edition(a, book, r = null) ?: return@transaction null else null
+        val sound = if (r != null) edition(a, book, r) ?: return@transaction null else null
+        if (text == null && sound == null || text != null && r?.separated == true) return@transaction null
+        val rows = listOfNotNull(text?.entry, sound?.entry)
+        val pending = rows.firstOrNull()?.let { dao.pending(it.binding) }.orEmpty()
+        if (rows.isNotEmpty()) {
+            if (session == null || session.expired || dao.journal(session.binding) != null ||
+                pending.any { op -> op.kind.resource == "pair" && rows.any { it.item in op.targets } })
+                return@transaction null
+            for (row in rows) {
+                val mate = rows.singleOrNull { it.item != row.item }
+                if (row.confirmed.str("pair") != mate?.item.orEmpty() || row.json.str("pair") != mate?.item.orEmpty() ||
+                    mate?.kind == row.kind) return@transaction null
+            }
+        }
+        fun Edition.target(status: ReadStatus, local: Long): ProgressEdition {
+            val data = entry?.confirmed
+            return ProgressEdition(item, generation, status, local, entry?.revision(), data?.revision("pair") ?: 0,
+                data?.supportsProgress() ?: true)
+        }
+        val page = text?.let {
+            val state = library.state(a.key, book)
+            it.target(state?.status ?: ReadStatus.NOT_STARTED, state?.localRevision ?: 0)
+        }
+        val heard = sound?.let {
+            val state = audio.state(a.key, checkNotNull(r).itemId)
+            it.target(state?.status ?: ReadStatus.NOT_STARTED, state?.localRevision ?: 0)
+        }
+        val listen = pending.lastOrNull { op -> op.kind.resource == "place" && rows.any { it.item in op.targets } }
+            ?.takeIf { it.item == heard?.item && it.kind == "place" && it.body.str("action") in setOf("listen", "rewind") }
+        val accepted = sound?.entry?.let { entry ->
+            dao.local(entry.binding, "lastListen:" + entry.item)?.json?.takeIf { receipt ->
+                receipt.long("revision") == heard?.revision && receipt.str("other") == text?.entry?.item.orEmpty() &&
+                    (text?.entry == null || receipt.long("otherBase") == page?.revision)
+            }?.str("operation")?.ifEmpty { null }
+        }
+        ProgressOptions(book, a.key, session?.login, r?.itemId, page, heard, listen?.id, accepted)
+    }
+
+    /** The book's player has already saved and retired its playlist. Revalidate the
+     * exact post-checkpoint snapshot again under both locks before changing anything. */
+    internal suspend fun changeProgress(choice: ProgressChoice): Boolean =
+        quietly("the progress change wasn't saved") {
+            val shown = choice.shown
+            val a = accounts.current()?.takeIf { it.key == shown.key } ?: return@quietly false
+            val reading = reader ?: return@quietly false
+            val playing = listener ?: return@quietly false
+            val saved = reading.unlessOpen(a, shown.book) {
+                playing.locked(listOfNotNull(shown.recording)) {
+                    transaction {
+                        val current = choice.current(progressOptions(shown.book)) ?: return@transaction false
+                        if (!accounts.isCurrent(a) || shown.recording != null && playing.playing == shown.recording)
+                            return@transaction false
+                        applyProgress(a, current)
+                        true
+                    }
+                }
+            }
+            if (saved) {
+                endAlong()
+                if (choice.hosted) wake(a.key)
+            }
+            saved
+        } == true
+
+    private suspend fun applyProgress(a: Account, choice: ProgressChoice) {
+        val shown = choice.shown
+        val first = checkNotNull(choice.page ?: choice.audio)
+        val reset = choice.action == ProgressAction.RESET
+        val old = choice.hosted && shown.legacy
+        if (choice.hosted) {
+            val binding = checkNotNull(a.binding)
+            val legacyAudio = if (old && choice.page == null)
+                NativeAnchors.audio(0.0, first.generation, checkNotNull(dao.entry(binding, first.item)).tracks()) else null
+            val fields = buildJsonObject {
+                put("action", choice.action.wire)
+                if (!old) put("both", choice.scope == ProgressScope.BOTH)
+                else {
+                    check(reset)
+                    if (legacyAudio != null) legacyAudio.forEach { (key, value) -> put(key, value) }
+                    else {
+                        put("spine", 0); put("paragraph", 0)
+                        put("anchor", buildJsonObject { put("generation", first.generation); put("reset", true) })
+                    }
+                    put("finished", false)
+                }
+            }
+            store.enqueue(binding, first.item, if (old) "place" else "progress", fields)
+        }
+        if (choice.page != null) {
+            val state = library.state(a.key, shown.book)?.toState() ?: ProgressState(hydrated = true)
+            library.saveState(ReadingStateEntity.of(a.key, shown.book, state.mark(choice.action)))
+        }
+        val id = shown.recording ?: return
+        if (choice.audio != null) {
+            val state = audio.state(a.key, id)?.toState() ?: ListeningState(hydrated = true)
+            audio.saveState(ListeningStateEntity.of(a.key, id, state.mark(choice.action)))
+        }
+        val tie = audio.tie(a.key, id) ?: return
+        if (reset) {
+            // A single reset must not discard the other edition's return location.
+            audio.upsertTie(tie.copy(
+                pageRevision = null, audioRevision = null,
+                pageNote = tie.pageNote.takeIf { choice.page == null },
+                audioNote = tie.audioNote.takeIf { choice.audio == null },
+            ))
+        } else {
+            // A completion edit isn't a page turn. Keep the tie and any return notes.
+            fun Long?.advance(from: Long?) = if (from != null && this == from) from + 1 else this
+            val page = choice.page?.localRevision
+            val heard = choice.audio?.localRevision
+            audio.upsertTie(tie.copy(
+                pageRevision = tie.pageRevision.advance(page), audioRevision = tie.audioRevision.advance(heard),
+                pageWordOf = tie.pageWordOf.advance(page), audioWordOf = tie.audioWordOf.advance(heard),
+            ))
         }
     }
 
@@ -949,7 +1081,7 @@ class NativePositions(
             val place = nativePage(mark.bookId, mark.mark, ed.generation) ?: return@quietly false
             reader?.change(a, mark.bookId, action = "bookmark", bookmark = place, follow = { _, _ -> true },
                 audio = ProgressSync.Alongside(save = { _, _ -> check(valid() != null) })) { before ->
-                ProgressRules.localSave(before, place)
+                ProgressRules.turned(before, place)
             }
         } else {
             val seconds = NativeAnchors.seconds(mark.mark, ed.generation, ed.tracks()) ?: return@quietly false

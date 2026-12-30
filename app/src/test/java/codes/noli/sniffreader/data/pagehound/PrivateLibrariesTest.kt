@@ -97,6 +97,42 @@ class PrivateLibrariesTest {
         return s
     }
 
+    @Test fun namedLibrariesComeFromThisLoginsCatalogEvenWhenEmpty() = runBlocking {
+        val s = install()
+        val snapshot = checkNotNull(dao.snapshot(s.binding))
+        assertEquals(mapOf("home" to "Household"), snapshot.sharedLibraries(s))
+        assertTrue(snapshot.sharedLibraries(s.copy(login = "other")).isEmpty())
+        assertTrue(snapshot.sharedLibraries(s.copy(binding = "other")).isEmpty())
+        assertTrue(snapshot.sharedLibraries(s.copy(privateLibrariesV1 = false)).isEmpty())
+        val old = snapshot.copy(libraries = """[{"id":"empty","name":"No books yet"}]""")
+        assertEquals(mapOf("empty" to "No books yet"), old.sharedLibraries(s.copy(privateLibrariesV1 = false)))
+        assertTrue(old.sharedLibraries(s).isEmpty())
+    }
+
+    @Test fun oldServerDoesNotReplayAnUncertainPublish() = runBlocking {
+        advertised = false
+        intercept = { path -> when (path) {
+            "/v1/session" -> ok("""{$account,"upload":true,"preview":true,"accessToken":"preview"}""")
+            "/v1/activate" -> ok("""{$account,"upload":true,"accessToken":"active","refreshToken":"next"}""")
+            "/v1/uploads/staged/publish" -> MockResponse(503)
+            else -> null
+        } }
+        val s = install()
+        val draft = Draft("staged", listOf("coast.epub"), jsonObject("{$checked}"))
+        suspend fun publish() = service.legacyPublish(s, draft, shared, "Coast", "Sam")
+        assertTrue(runCatching { publish() }.exceptionOrNull() is IOException)
+        val restarted = Publishing(h.db, client)
+        val pending = checkNotNull(restarted.pending(s))
+        assertTrue(pending.legacy)
+        assertTrue(runCatching { restarted.confirm(s, pending) }.isFailure)
+        assertTrue(runCatching { publish() }.isFailure)
+        assertTrue(runCatching { restarted.checkLegacy(s, pending) { false } }.isFailure)
+        assertEquals(pending, restarted.pending(s))
+        restarted.checkLegacy(s, pending) { true }
+        assertNull(restarted.pending(s))
+        assertEquals(1, requests.count { it.first.endsWith("/publish") })
+    }
+
     @Test fun upgradeDiscardsOldCursorAndHoldsOldEditsWithoutLosingPlaces() = runBlocking {
         advertised = false
         val old = install()

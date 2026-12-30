@@ -415,7 +415,8 @@ class PagehoundClient(
             val grants = account(s, result)
             if (first == null) {
                 if (prior != null && (prior.libraries != result.array("libraries") ||
-                        prior.items.any { it.bool("canDownload") != grants.download ||
+                        prior.items.any { it.supportsProgress() != result.supportsProgress() ||
+                            it.bool("canDownload") != grants.download ||
                             it.bool("canEditMetadata") != grants.metadata || it.bool("canAnalyze") != grants.analyze ||
                             it.bool("canManage") != grants.manage })) {
                     // Stream URLs, originals and maps have different grants. Replace all of them together.

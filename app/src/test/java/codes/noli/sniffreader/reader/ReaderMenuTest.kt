@@ -12,6 +12,8 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import codes.noli.sniffreader.ui.LocalPageKeys
+import codes.noli.sniffreader.ui.ContentsRow
+import codes.noli.sniffreader.ui.ContentsScreen
 import codes.noli.sniffreader.ui.LocalPageTurned
 import codes.noli.sniffreader.ui.LocalShelfUi
 import codes.noli.sniffreader.ui.MarkCapture
@@ -67,16 +69,47 @@ class ReaderMenuTest {
         assertEquals(listOf("page", "player", "along"), calls)
     }
 
+    @Test fun contentsOffersTheCurrentEditionBookmarkAndRestoresItsPage() {
+        val audio = mutableStateOf(false)
+        val captures = mutableListOf<Boolean>()
+        rule.setContent {
+            CompositionLocalProvider(LocalShelfUi provides ShelfUi(capture = { id, recording ->
+                assertEquals(4L, id)
+                captures += recording
+                MarkCapture("Place", false) { true }
+            })) {
+                SrTheme {
+                    ContentsScreen(List(32) { ContentsRow("Section $it", 0, it == 25) }, {}, {}, 4L, audio.value)
+                }
+            }
+        }
+        for (kind in listOf(false, true)) {
+            audio.value = kind
+            rule.onNodeWithText("Section 25").assertIsDisplayed()
+            rule.onNodeWithContentDescription("Bookmarks").performClick()
+            rule.onNodeWithText("Add bookmark here").assertIsDisplayed()
+            rule.onNodeWithText("Section 25").assertDoesNotExist()
+            rule.runOnUiThread { rule.activity.onBackPressedDispatcher.onBackPressed() }
+            rule.onNodeWithText("Section 25").assertIsDisplayed()
+        }
+        assertEquals(listOf(false, true), captures)
+    }
+
     @Test fun `the sheet keeps menu bounds but owns focus and page keys until Back`() {
         var saved: String? = null
+        val marks = mutableStateOf(List(30) { SavedMark("$it", false, "Chapter $it") })
         menu(ShelfUi(
             capture = { id, audio ->
                 assertEquals(4L, id)
                 assertFalse(audio)
                 val first = passage.value
-                MarkCapture(first, false) { saved = first; true }
+                MarkCapture(first, false) {
+                    saved = first
+                    marks.value = marks.value + SavedMark("new", false, first)
+                    true
+                }
             },
-            bookmarks = { List(30) { SavedMark("$it", false, "Chapter $it") } },
+            bookmarks = { marks.value },
         ))
         val contents = rule.onNodeWithText("Contents", useUnmergedTree = true)
         val before = contents.fetchSemanticsNode().boundsInRoot
@@ -91,6 +124,7 @@ class ReaderMenuTest {
         rule.onNodeWithText("She counted the boats").assertIsDisplayed()
         rule.onNodeWithText("Add bookmark here").performClick()
         rule.onNodeWithText("Saved on this device").assertIsDisplayed()
+        rule.onNodeWithText("Ebook, She counted the boats").assertIsDisplayed()
         assertEquals("She counted the boats", saved)
         rule.runOnIdle {
             assertEquals(1, keys.subscriptionCount.value)
@@ -115,7 +149,7 @@ class ReaderMenuTest {
             },
         ))
         rule.onNodeWithContentDescription("Bookmarks").performClick()
-        rule.onNodeWithText("42 minutes").performClick()
+        rule.onNodeWithText("Audiobook, 42 minutes").performClick()
         rule.onNodeWithContentDescription("Listen").assertIsDisplayed()
         assertEquals(4L to "audio", opened)
     }

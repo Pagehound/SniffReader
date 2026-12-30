@@ -7,6 +7,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -32,6 +33,8 @@ import codes.noli.sniffreader.data.SyncLine
 import codes.noli.sniffreader.data.account.Account
 import codes.noli.sniffreader.data.account.Session
 import codes.noli.sniffreader.data.pagehound.SharedPair
+import codes.noli.sniffreader.data.pagehound.ProgressEdition
+import codes.noli.sniffreader.data.pagehound.ProgressOptions
 import codes.noli.sniffreader.data.pagehound.jsonObject
 import codes.noli.sniffreader.domain.Analysis
 import codes.noli.sniffreader.domain.AnalysisStage
@@ -211,7 +214,7 @@ class NavigationTest {
         mode("Read Along"); gone("Start")
         assertEquals(listOf("READ", "listen", "2 CURRENT", "2 CURRENT"), calls)
         info.value = info.value.copy(places = Places.APART)
-        mode("Read Along"); shows("Keep apart"); back()
+        mode("Read Along"); shows("Keep separate"); back()
         info.value = info.value.copy(places = Places.TOGETHER, conflict = ShelfTask("Choose a place") { calls += "review" })
         mode("Read Along"); tap("Choose a place")
         assertEquals(listOf("READ", "listen", "2 CURRENT", "2 CURRENT", "review"), calls)
@@ -326,7 +329,7 @@ class NavigationTest {
 
     @Test fun sortStaysOpenUntilShowResults() {
         start(); browse("Sort books")
-        tap("Newest"); shows("Sort books")
+        tap("Date added"); shows("Sort books")
         tap("Show results"); shows("Books"); gone("Sort books")
     }
 
@@ -399,14 +402,26 @@ class NavigationTest {
         assertEquals(listOf("separate 3"), calls)
     }
 
+    private fun progress(book: LibraryBook) = ProgressOptions(book.bookId, "fixture", null, book.audio?.itemId,
+        if (book.hasText) ProgressEdition("e", "text", book.status, 1) else null,
+        book.audio?.let { ProgressEdition("a", "recording", it.status, 1) })
+
+    private fun progressShelf() = ShelfUi(edition = { id ->
+        EditionUi(progress = state.value.library.books?.firstOrNull { it.bookId == id }?.let(::progress))
+    })
+
     private fun start() = rule.setContent {
+        CompositionLocalProvider(LocalShelfUi provides progressShelf()) {
         SrTheme { MainScreen(state.value, SignInState("https://x"), "1", true, MainActions(onRead = { calls += "read $it" }, onGetBook = { calls += "get $it" }, onRemove = { calls += "remove $it" },
             collections = CollectionActions({ n, b -> calls += "create $n $b" }, { id, n -> calls += "rename $id $n" }, { calls += "delete $it" }, { id, b, i -> calls += "set $id $b $i" }),
             details = DetailActions({ b, g, on -> calls += "genre $b $g $on" }, { a, b, _ -> calls += "rename $a to $b" }, { genre, _ -> calls += "delete $genre" }, { b, n, i -> calls += "series $b $n $i" }))) }
+        }
     }
     private fun startWith(session: Session, books: List<LibraryBook>? = null) {
         state.value = state.value.copy(session = session, library = state.value.library.copy(books = books))
-        rule.setContent { SrTheme { MainScreen(state.value, SignInState(), "1", true, MainActions(onChooseFolder = { calls += "folder" }, onSave = { calls += "lookups ${it.openLibrary}" }, onStopFolder = { calls += "stop" }, onSync = { calls += "check" }, onPrivacy = { calls += "privacy"; calls.count { it == "privacy" } == 1 })) } }
+        rule.setContent { CompositionLocalProvider(LocalShelfUi provides progressShelf()) {
+            SrTheme { MainScreen(state.value, SignInState(), "1", true, MainActions(onChooseFolder = { calls += "folder" }, onSave = { calls += "lookups ${it.openLibrary}" }, onStopFolder = { calls += "stop" }, onSync = { calls += "check" }, onPrivacy = { calls += "privacy"; calls.count { it == "privacy" } == 1 })) }
+        } }
         rule.waitForIdle()
     }
     private val folder = Session.SignedIn(Account("folder", "", "", "d", codes.noli.sniffreader.data.account.Tree("t", "My books", 1)), false)
@@ -503,6 +518,11 @@ class NavigationTest {
     }
 
     private fun talking(question: codes.noli.sniffreader.domain.ServerListening? = null) = codes.noli.sniffreader.listen.Playing("i", books[0].bookId, books[0].title, listOf("A"), listOf("N"), null, emptyList(), 1000.0, 100.0, question = question)
+    private fun openPlayerStrip() {
+        // The Home book can now be the unfinished recording too. Tap the strip itself.
+        rule.onNode(hasText("15 min left") and hasClickAction()).performClick()
+        rule.waitForIdle()
+    }
     private fun withAudio() = state.value.library.books!!.map { if (it.bookId == books[0].bookId) it.copy(audio = codes.noli.sniffreader.domain.Audio("i", listOf("N"), 1000.0, 1, 100.0, ReadStatus.READING, reachable = true)) else it }
 
     @Test fun `an audiobook without an ebook shows only its own download and keeps progress across a retry`() {
@@ -582,11 +602,26 @@ class NavigationTest {
         rule.onNodeWithContentDescription("Play").performClick(); rule.waitForIdle(); shows("Go there"); shows("Stay here")
     }
 
+    @Test fun anotherBooksStripOnlyAppearsWhileItIsPlaying() {
+        first(); connected()
+        state.value = state.value.copy(library = state.value.library.copy(books = withAudio()))
+        heard.value = AudioState(playing = talking())
+        rule.waitForIdle()
+        tap("Library"); tap("Emma")
+        rule.onNodeWithContentDescription("Play").assertDoesNotExist()
+        heard.value = AudioState(playing = talking().copy(on = true))
+        rule.onNodeWithContentDescription("Pause").assertIsDisplayed().assertHasClickAction()
+        shows("Dead Reckoning")
+        heard.value = AudioState(playing = talking())
+        rule.onNodeWithContentDescription("Play").assertDoesNotExist()
+        gone("Dead Reckoning")
+    }
+
     @Test fun acknowledgedReaderFinishRetiresOnlyTheMatchingPlayerPage() {
         first(); connected(); state.value = state.value.copy(library = state.value.library.copy(books = withAudio()))
         heard.value = heard.value.copy(playing = talking())
         rule.waitForIdle()
-        tap("15 min left")
+        openPlayerStrip()
         rule.onNodeWithContentDescription("Sleep timer").assertExists()
         val handled = mutableListOf<Long>()
         fun returned(id: Long) {
@@ -600,8 +635,11 @@ class NavigationTest {
         }
         returned(books[1].bookId)
         rule.onNodeWithContentDescription("Listen").assertHasClickAction()
+        rule.onNodeWithContentDescription("Bookmarks").assertExists()
         returned(books[0].bookId)
-        rule.onNodeWithContentDescription("Listen").assertDoesNotExist()
+        // Home can offer Listen for this same pair. Only the full player's ribbon retires.
+        rule.onNodeWithContentDescription("Bookmarks").assertDoesNotExist()
+        rule.onNodeWithContentDescription("Settings").assertExists()
         shows("Library")
         assertEquals(listOf(books[1].bookId, books[0].bookId), handled)
     }
@@ -609,7 +647,7 @@ class NavigationTest {
     @Test fun `the player's page after Android ended the app`() {
         first(); connected(); state.value = state.value.copy(library = state.value.library.copy(books = withAudio()))
         heard.value = heard.value.copy(playing = talking()); rule.waitForIdle(); rule.onNodeWithContentDescription("Play").assertExists(); rule.onNodeWithText("Contents").assertDoesNotExist()
-        tap("15 min left"); rule.onNodeWithContentDescription("Sleep timer").assertExists()
+        openPlayerStrip(); rule.onNodeWithContentDescription("Sleep timer").assertExists()
         fun headphones() = rule.onNodeWithContentDescription("Listen")
         headphones().assertIsSelected().assertHasNoClickAction()
         heard.value = heard.value.copy(playing = null)
@@ -718,15 +756,38 @@ class NavigationTest {
 
     @Test fun `series, book, its series again, and back up`() {
         start(); browse("Series"); tap("The Letters"); shows("Mary Shaw \u00b7 2 books, 1 finished")
-        tap("Dead Reckoning"); more(); shows("Mark unread")
+        tap("Dead Reckoning"); more(); shows("Mark unfinished"); gone("Mark unread"); gone("Mark finished")
         tap("Book 1 \u00b7 The Letters"); shows("Mary Shaw \u00b7 2 books, 1 finished") // The same page, not a second one on top.
         back(); shows("Series")
     }
 
     @Test fun `back from a book goes to the tab and list she came from`() {
-        start(); browse("Filters"); tap("Unread"); tap("Show results"); tap("Emma"); shows("Read")
+        start(); browse("Filters"); tap("Progress"); tap("Not started"); tap("Show results"); tap("Emma"); shows("Read")
         rule.onNodeWithContentDescription("Back").performClick(); rule.waitForIdle()
         rule.onNodeWithText("Dead Reckoning").assertDoesNotExist(); shows("Emma")
+    }
+
+    @Test fun clearChangesOnlyFormatAndProgressAndStaysInsideTheSeries() {
+        start(); browse("Series"); tap("The Letters")
+        filters(); tap("Progress"); tap("In progress"); tap("Back to filters")
+        tap("Format"); tap("Both formats"); tap("Show results")
+        shows("No matches"); shows("The Letters")
+        filters(); tap("Clear filters")
+        shows("All formats"); shows("Any progress")
+        tap("Show results")
+        shows("The Letters"); shows("Dead Reckoning"); shows("Slack Water")
+        back(); shows("Series")
+    }
+
+    @Test fun clearFiltersPreservesSearchAndClearingSearchStaysIndependent() {
+        start(); tap("Library"); mode("Search")
+        fill("Search", "Emma")
+        filters(); tap("Progress"); tap("Finished"); tap("Show results")
+        shows("Nothing found for “Emma”.")
+        filters(); tap("Clear filters"); tap("Show results")
+        rule.onAllNodesWithText("Emma").assertCountEquals(2)
+        mode("Clear")
+        gone("Emma")
     }
 
     @Test fun `the big button follows the book`() {
@@ -788,17 +849,17 @@ class NavigationTest {
     @Test fun `where the books are, and back closes that list`() {
         state.value = state.value.copy(library = state.value.library.copy(books = books.map { if (it.bookId == 3L) it.copy(downloaded = false, absent = true) else it }))
         start()
-        browse("Filters")
+        browse("Filters"); tap("Source")
         shows("Not on this device")
         back()
         gone("Not on this device")
-        filters()
+        tap("Source")
         tap("Not on this device")
         tap("Show results")
         shows("Emma")
         gone("Slack Water")
         browse("Filters")
-        tap("Read")
+        tap("Progress"); tap("Finished")
         tap("Show results")
         shows("No matches")
         state.value = state.value.copy(library = state.value.library.copy(books = books))
@@ -834,7 +895,7 @@ class NavigationTest {
     }
 
     @Test fun `back closes the list of orders, not the app`() {
-        start(); browse("Sort books"); shows("Newest"); back(); rule.onNodeWithText("Newest").assertDoesNotExist(); shows("Filters"); back(); shows("Books")
+        start(); browse("Sort books"); shows("Date added"); back(); rule.onNodeWithText("Date added").assertDoesNotExist(); shows("Filters"); back(); shows("Books")
     }
 
     @Test fun switchViewsDirectlyWhileAnalysisStaysInActivity() {
@@ -854,7 +915,7 @@ class NavigationTest {
     }
 
     @Test fun unreadFilterKeepsNumberWarningsForFinishedBooks() {
-        start(); browse("Filters"); tap("Unread"); tap("Show results")
+        start(); browse("Filters"); tap("Progress"); tap("Not started"); tap("Show results")
         tap("Series"); tap("The Letters"); gone("Dead Reckoning")
         tap("Slack Water"); more(); tap("Details"); tap("Number")
         rule.onNodeWithContentDescription("Number").performTextReplacement("1"); rule.waitForIdle()
@@ -909,15 +970,74 @@ class NavigationTest {
             audio = Audio("ph:-7", emptyList(), 7200.0))
         val old = books[1].copy(status = ReadStatus.FINISHED)
         rule.setContent {
-            SrTheme { BookScreen(current, true, BookActions(onMarkFinished = { calls += "finish ${it.bookId}" }),
-                copies = listOf(old)) }
+            CompositionLocalProvider(LocalShelfUi provides ShelfUi(edition = { EditionUi(progress = progress(current)) })) {
+                SrTheme { BookScreen(current, true, BookActions(onProgress = {
+                    calls += "${it.action} ${it.scope} ${it.shown.book}"; true
+                }), copies = listOf(old)) }
+            }
         }
         shows("Ebook and audiobook · Finished in another copy")
         more()
         gone("Mark unread")
         assertEquals(emptyList<String>(), calls)
-        tap("Mark this copy finished")
-        assertEquals(listOf("finish ${current.bookId}"), calls)
+        tap("Mark ebook finished")
+        assertEquals(listOf("FINISH EBOOK ${current.bookId}"), calls)
+    }
+
+    @Test fun pairedResetShowsTheSavedPageAfterPausingAndCanWaitPastTheNextCheckpoint() {
+        val current = books[0].copy(audio = Audio("ph:-7", emptyList(), 7200.0, status = ReadStatus.READING))
+        val options = mutableStateOf(progress(current))
+        val saved = options.value.let {
+            it.copy(page = it.page!!.copy(localRevision = 2), audio = it.audio!!.copy(localRevision = 3))
+        }
+        rule.setContent {
+            CompositionLocalProvider(LocalShelfUi provides ShelfUi(edition = { EditionUi(progress = options.value) })) {
+                SrTheme { BookScreen(current, true, BookActions(onPrepareReset = { choice ->
+                    calls += "pause ${choice.shown.recording}"
+                    choice.copy(shown = saved)
+                }, onProgress = { choice ->
+                    calls += "${choice.scope} ${choice.shown.page!!.localRevision} ${choice.shown.audio!!.localRevision}"
+                    true
+                })) }
+            }
+        }
+        more(); tap("Manage editions"); tap("Reset ebook progress")
+        shows("Your saved page will be cleared. Bookmarks stay.")
+        assertEquals(listOf("pause ph:-7"), calls)
+        gone("Couldn’t reset progress. Check the current editions and try again.")
+        rule.onNodeWithText("Reset progress").assertIsNotEnabled()
+        rule.runOnIdle { options.value = saved }
+        rule.onNodeWithText("Reset progress").assertIsEnabled()
+        rule.mainClock.advanceTimeBy(11_000)
+        tap("Reset progress")
+        assertEquals(listOf("pause ph:-7", "EBOOK 2 3"), calls)
+    }
+
+    @Test fun pairedResetNamesBothEditionsAndCannotChangeScopeAfterConfirmation() {
+        val current = books[0].copy(audio = Audio("ph:-7", emptyList(), 7200.0, status = ReadStatus.READING))
+        val options = mutableStateOf(progress(current))
+        rule.setContent {
+            CompositionLocalProvider(LocalShelfUi provides ShelfUi(edition = { EditionUi(progress = options.value) })) {
+                SrTheme { BookScreen(current, true, BookActions(onProgress = {
+                    calls += "${it.action} ${it.scope}"; true
+                })) }
+            }
+        }
+        more()
+        gone("Mark unread"); gone("Reset both editions")
+        shows("Mark ebook unfinished"); shows("Mark audiobook finished")
+        gone("Mark both editions finished"); gone("Mark both editions unfinished")
+        tap("Manage editions"); tap("Reset audiobook progress")
+        shows("Listening will start from the beginning. Bookmarks stay.")
+        tap("Cancel"); tap("Reset ebook progress")
+        shows("Your saved page will be cleared. Bookmarks stay.")
+        back(); tap("Reset both editions")
+        shows("Your saved page and listening position will be cleared. Bookmarks stay.")
+        rule.runOnIdle { options.value = options.value.copy(audio = options.value.audio!!.copy(generation = "other")) }
+        gone("Reset both editions")
+        assertEquals(emptyList<String>(), calls)
+        tap("Cancel"); tap("Reset both editions"); tap("Reset both editions")
+        assertEquals(listOf("RESET BOTH"), calls)
     }
 
     @Test fun folderFilterKeepsItsOwnSeriesAndGenreActions() {

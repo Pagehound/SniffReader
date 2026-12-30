@@ -4,7 +4,6 @@ import androidx.room.withTransaction
 import codes.noli.sniffreader.data.local.SniffDb
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
@@ -32,15 +31,11 @@ class PagehoundStore(private val db: SniffDb, private val client: PagehoundClien
     suspend fun catalog(s: PagehoundSession): PagehoundCatalog {
         val previous = db.withTransaction {
             requireActive(s)
+            // A delta can omit an unchanged edition after a server downgrade. Recheck
+            // progress support on both live editions before replay, including lost receipts.
+            if (dao.pending(s.binding).any { it.kind == "progress" && it.error == null }) return@withTransaction null
             dao.snapshot(s.binding)?.let { old ->
-                // Older snapshots contain a bare library array and are shared-only.
-                val cached = Json.parseToJsonElement(old.libraries)
-                val libraries = when {
-                    cached is JsonArray && !s.privateLibrariesV1 -> Json.decodeFromString<List<JsonObject>>(old.libraries)
-                    cached is JsonObject && s.privateLibrariesV1 && cached.str("login") == s.login ->
-                        cached.array("libraries")
-                    else -> return@let null
-                }
+                val libraries = old.librariesFor(s) ?: return@let null
                 PagehoundCatalog(old.snapshot, libraries, dao.entries(s.binding).map { it.confirmed })
             }
         }
@@ -217,12 +212,12 @@ class PagehoundStore(private val db: SniffDb, private val client: PagehoundClien
             }
             if (mate != null) put("otherGeneration", mate.text("generation"))
             if (mate != null && kind == "import") put("otherPairRevision", mate.revision("pair"))
-            if (kind in setOf("rating", "analysis", "follow", "place", "import") && row != null && "pairRevision" !in fields) {
+            if (kind in setOf("rating", "analysis", "follow", "place", "progress", "import") && row != null && "pairRevision" !in fields) {
                 put("pairRevision", row.revision("pair"))
             }
             // Revision zero still identifies a second edition. A direct observation on a
             // visible half of a suspended pair must carry no companion precondition.
-            if (mate != null && kind in setOf("rating", "place", "import", "join", "separate") && "otherBase" !in fields) {
+            if (mate != null && kind in setOf("rating", "place", "progress", "import", "join", "separate") && "otherBase" !in fields) {
                 put("otherBase", mate.revision(kind))
             }
             if (kind == "analysis" && "job" !in fields) {
@@ -233,7 +228,13 @@ class PagehoundStore(private val db: SniffDb, private val client: PagehoundClien
                 if ("mapId" !in fields) row["mapId"]?.let { put("mapId", it) }
             }
         }
-        return PagehoundChange(id = id, binding = binding, item = item, other = other, kind = kind, payload = body.toString())
+        val change = PagehoundChange(id = id, binding = binding, item = item, other = other, kind = kind, payload = body.toString())
+        if (kind == "progress") {
+            if (s.expired || fields.keys != setOf("action", "both")) throw PagehoundError(409)
+            val current = change.targets.associateWith { dao.entry(binding, it) ?: throw PagehoundError(404) }
+            change.checkTarget(current)?.let { throw PagehoundError(409, it) }
+        }
+        return change
     }
 
     private suspend fun project(
@@ -243,7 +244,7 @@ class PagehoundStore(private val db: SniffDb, private val client: PagehoundClien
         if (targets.isEmpty()) return
         val pending = changes ?: dao.pending(binding)
         val items = targets.toMutableSet()
-        for (op in pending) if (op.kind == "place" && op.targets.any { it in targets }) items.addAll(op.targets)
+        for (op in pending) if (op.kind.resource == "place" && op.targets.any { it in targets }) items.addAll(op.targets)
         val rows = items.mapNotNull { item -> promoted.find { it.item == item } ?: dao.entry(binding, item) }
         dao.putEntries(rows.associateBy { it.item }.overlay(pending))
     }
@@ -258,9 +259,9 @@ class PagehoundStore(private val db: SniffDb, private val client: PagehoundClien
                 requireActive(s)
                 val next = dao.change(s.binding, candidate.id) ?: return@withTransaction null
                 if (next.error != null || dao.pending(s.binding).any(next::dependsOn)) return@withTransaction null
-                if (!next.attempted) {
+                if (!next.attempted || next.kind == "progress" || next.kind == "analysis") {
                     val current = next.targets.mapNotNull { dao.entry(s.binding, it) }.associateBy { it.item }
-                    val reason = next.checkTarget(current)
+                    val reason = if (next.attempted) next.checkEdition(current) else next.checkTarget(current)
                     if (reason != null) {
                         reject(next, reason)
                         return@withTransaction null
@@ -320,7 +321,7 @@ class PagehoundStore(private val db: SniffDb, private val client: PagehoundClien
                     before.patch { put("migrationHeld", op.body.bool("hold")) }
                 // Consent can establish a tie without moving the destination. Only promote that
                 // fact over the revision the server actually checked.
-                op.kind == "place" && item != op.item && "tied" in receipt && receipt.obj("otherPlace") == null &&
+                op.kind in setOf("place", "progress") && item != op.item && "tied" in receipt && receipt.obj("otherPlace") == null &&
                     receipt.str("otherRevision").isEmpty() && before.revision("place") == op.body.long("otherBase") ->
                     before.patch {
                         put("tied", receipt.bool("tied"))
@@ -384,6 +385,9 @@ class PagehoundStore(private val db: SniffDb, private val client: PagehoundClien
         }
         if (useDevice) {
             val chosen = group.last()
+            // A progress action is bound to the places the reader confirmed. Discarding
+            // and choosing again is the only way to change its target or revisions.
+            if (chosen.kind == "progress") throw PagehoundError(409)
             val entries = chosen.targets.mapNotNull { dao.entry(binding, it) }.associateBy { it.item }
             if (chosen.kind in setOf("rating", "place")) {
                 if (!chosen.sameDestination(entries[chosen.item], entries[chosen.other])) throw PagehoundError(409)
@@ -425,6 +429,14 @@ class PagehoundStore(private val db: SniffDb, private val client: PagehoundClien
         } else {
             for (member in group) dao.remove(binding, member.id)
             rebindChildren(pending, held, null)
+        }
+        if (held.kind == "progress" || held.kind == "place") {
+            // No receipt will verify a later mark made against the discarded position,
+            // or a new position reached from a rejected reset. Keep it for review.
+            for (op in pending) if (op.error == null && !op.attempted &&
+                (op.kind == "progress" || held.kind == "progress" && op.kind == "place") &&
+                group.any(op::dependsOn) && op !in group)
+                dao.update(op.copy(error = "The starting place changed. Review this change too."))
         }
         if (held.kind == "place") {
             // Reviewing the page does not review a later listen that began at its preview (or vice

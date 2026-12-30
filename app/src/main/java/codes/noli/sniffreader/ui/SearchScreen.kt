@@ -85,6 +85,13 @@ fun SearchScreen(text: TextFieldState, index: SearchIndex, actions: BookActions)
                     keyboard?.show()
                 },
                 onGo = { asked = text.text.toString(); focusManager.clearFocus() })
+            actions.onFilters?.let { open ->
+                FilterButton(actions.filtered) {
+                    asked = text.text.toString()
+                    focusManager.clearFocus()
+                    open()
+                }
+            }
         }
         ActiveLibraryScope()
         val rows = remember(found) { found.series + found.authors + found.books }

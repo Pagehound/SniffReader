@@ -67,7 +67,7 @@ private fun ShelfScreen(name: String, books: List<LibraryBook>, others: List<Str
     val page = rememberSaveable { mutableIntStateOf(0) } // Up here, so it's still the same page after Rename.
     if (renaming && onRename != null) return NameScreen("Rename $name", "Save", name, others, { renaming = false }, joins, if (joins) { t -> Genres.tidy(t, others) } else BookCollection::tidy) { renaming = false; onRename(it) }
     Column(Modifier.fillMaxSize()) {
-        ScreenHeader(name, pages.onBack)
+        ScreenHeader(name, pages.onBack) { if (!asking) pages.Filters() }
         if (!joins && !asking) ActiveLibraryScope()
         if (asking && onRename != null) {
             Column(Modifier.padding(start = 68.dp, end = Dim.margin, bottom = 16.dp)) {
@@ -86,7 +86,8 @@ private fun ShelfScreen(name: String, books: List<LibraryBook>, others: List<Str
                 }
             }
         }
-        if (books.isEmpty() && onRename != null) Label("Add books from their own page, under Collections.", modifier = Modifier.padding(horizontal = 68.dp))
+        if (books.isEmpty() && pages.filtered) Label("No matches", modifier = Modifier.padding(horizontal = 68.dp))
+        else if (books.isEmpty() && onRename != null) Label("Add books from their own page, under Collections.", modifier = Modifier.padding(horizontal = 68.dp))
         else if (books.isNotEmpty()) BookGrid(books, name, pages.onBook, page)
     }
 }

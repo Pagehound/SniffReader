@@ -240,10 +240,13 @@ class PagehoundLibrary(
                     if ((!shown.personal && (!s.manage || !shown.canManage)) || fields.str("other") != shown.audio) return@withTransaction false
                 } else {
                     if (fields.str("job") != shown.job) return@withTransaction false
-                    // Pagehound also accepts start and again from a reader as approval requests.
-                    if ((!s.analyze || !shown.canAnalyze) &&
-                        (shown.personal || fields.str("action") !in setOf("start", "again")))
-                        return@withTransaction false
+                    val manage = s.analyze && shown.canAnalyze
+                    val allowed = when (fields.str("action")) {
+                        "cancel" -> shown.job.isNotBlank() && shown.state in cancellableStates && (shown.canCancel ?: manage)
+                        "start", "again" -> manage || !shown.personal
+                        else -> manage
+                    }
+                    if (!allowed) return@withTransaction false
                 }
             }
             if (kind == "join") {
@@ -275,6 +278,8 @@ class PagehoundLibrary(
             store.resolve(s.binding, edit.id, here)
             if (edit.kind in setOf("collection", "metadata", "join", "separate")) catalog.reproject(a, s)
             if (edit.kind == "import") dao.entry(s.binding, edit.item)?.let { positions.merge(a, s, it) }
+            if (edit.kind == "progress") for (item in edit.targets)
+                dao.entry(s.binding, item)?.let { positions.merge(a, s, it) }
         }
     }
 

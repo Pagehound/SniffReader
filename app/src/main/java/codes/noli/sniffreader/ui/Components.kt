@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -364,26 +365,29 @@ fun <T> Menu(options: List<Pair<T, String>>, selected: T, onSelect: (T) -> Unit,
  * recording's own, [side] wide, and stands on the same line as the others.
  */
 @Composable
-fun Cover(path: String?, title: String, width: Dp, modifier: Modifier = Modifier, finished: Boolean = false, absent: Boolean = false, heard: Boolean = false, square: Boolean = false, side: Dp = width) {
+fun Cover(path: String?, title: String, width: Dp, modifier: Modifier = Modifier, finished: Boolean = false, absent: Boolean = false, heard: Boolean = false, square: Boolean = false, side: Dp = width, sideMarks: Boolean = false) {
     val height = width * 1.5f
-    if (square) Box(modifier.size(side, height), Alignment.BottomCenter) { CoverPicture(path, title, side, side, Modifier, finished, absent, heard) }
-    else CoverPicture(path, title, width, height, modifier, finished, absent, heard)
+    if (square) Box(modifier.size(side, height), Alignment.BottomCenter) { CoverPicture(path, title, side, side, Modifier, finished, absent, heard, sideMarks) }
+    else CoverPicture(path, title, width, height, modifier, finished, absent, heard, sideMarks)
 }
 
 @Composable
-private fun CoverPicture(path: String?, title: String, width: Dp, height: Dp, modifier: Modifier, finished: Boolean, absent: Boolean, heard: Boolean) =
+private fun CoverPicture(path: String?, title: String, width: Dp, height: Dp, modifier: Modifier, finished: Boolean, absent: Boolean, heard: Boolean, sideMarks: Boolean) =
     Box(modifier.size(width, height).background(Ink.White).border(1.5.dp, Ink.Black), contentAlignment = Alignment.Center) {
         if (path != null) {
-            AsyncImage(coverRequest(path, width), contentDescription = null, contentScale = ContentScale.Crop,
+            AsyncImage(coverRequest(path, width), contentDescription = null, contentScale = ContentScale.Fit,
+                alignment = Alignment.BottomCenter,
                 modifier = Modifier.fillMaxSize().padding(1.5.dp))
         } else {
             Label(title, Type.tile, Modifier.padding(8.dp).clearAndSetSemantics {}, lines = if (height > width) 5 else 3, align = TextAlign.Center)
         }
-        // At large font scales a recent cover can be narrower than two normal badges.
-        val badge = minOf(34.dp, width / 2)
+        // With large text the jacket can be tiny while the title leaves room on each side.
+        val badge = if (sideMarks) minOf(26.dp, height / 2) else minOf(34.dp, width / 2)
+        val shift = if (sideMarks) badge + 4.dp else 0.dp
         val inset = badge * (5f / 34f)
         @Composable fun Mark(glyph: Glyph, says: String, at: Alignment) =
-            Box(Modifier.align(at).size(badge).background(Ink.White).border(1.5.dp, Ink.Black)
+            Box(Modifier.align(at).offset(x = if (at == Alignment.BottomStart) -shift else shift)
+                .size(badge).background(Ink.White).border(1.5.dp, Ink.Black)
                 .padding(inset).semantics { contentDescription = says }) { GlyphMark(glyph, badge - inset * 2) }
         if (heard) {
             if (height > width) Mark(Glyph.BOTH, "Ebook and audiobook", Alignment.BottomStart)
@@ -391,7 +395,8 @@ private fun CoverPicture(path: String?, title: String, width: Dp, height: Dp, mo
         }
         if (absent) Mark(Glyph.DOWNLOAD, "Not on this device", Alignment.BottomEnd)
         if (finished) {
-            Box(Modifier.align(Alignment.TopEnd).size(badge).background(Ink.Black).padding(inset)) {
+            Box(Modifier.align(Alignment.TopEnd).offset(x = shift).size(badge).background(Ink.Black).padding(inset)
+                .semantics { contentDescription = "Finished" }) {
                 Box(Modifier.fillMaxSize().drawBehind {
                     line(Stroke(3.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round), .14f to .54f, .4f to .8f, .88f to .22f, color = Ink.White)
                 })
@@ -404,8 +409,12 @@ val LocalAudioOnly = compositionLocalOf { false }
 
 /** A book in a grid or a list, with its marks. [side]: how wide a square one may be. */
 @Composable
-fun BookCover(book: LibraryBook, width: Dp, modifier: Modifier = Modifier, side: Dp = width, finished: Boolean = book.status == ReadStatus.FINISHED) =
-    Cover(book.coverPath, book.title, width, modifier, finished, absent = book.away, heard = book.audio != null && !LocalAudioOnly.current, square = !book.hasText, side = side)
+fun BookCover(book: LibraryBook, width: Dp, modifier: Modifier = Modifier, side: Dp = width, finished: Boolean = book.status == ReadStatus.FINISHED, cellWidth: Dp = width) {
+    val jacket = if (book.hasText) width else side
+    Cover(book.coverPath, book.title, width, modifier, finished, absent = book.away,
+        heard = book.audio != null && !LocalAudioOnly.current, square = !book.hasText, side = side,
+        sideMarks = jacket < 96.dp && cellWidth - jacket >= 60.dp)
+}
 
 /** An author, square and as tall as a cover next to it. The face is usually in the upper half. */
 @Composable
@@ -585,10 +594,10 @@ private fun PageBar(current: Int, pages: Int, turn: (Int) -> Unit) =
 
 /** Back arrow and title, for every screen below Home. */
 @Composable
-fun ScreenHeader(title: String, onBack: () -> Unit, trailing: @Composable RowScope.() -> Unit = {}) =
+fun ScreenHeader(title: String, onBack: () -> Unit, lines: Int = 2, trailing: @Composable RowScope.() -> Unit = {}) =
     Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 12.dp, top = 12.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         GlyphButton(Glyph.BACK, "Back", onBack)
         val compact = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp < 500
-        Label(title, if (compact && title.length > 15) Type.book else Type.screen, Modifier.weight(1f).padding(start = 4.dp), lines = 2)
+        Label(title, if (compact && title.length > 15) Type.book else Type.screen, Modifier.weight(1f).padding(start = 4.dp), lines = lines)
         trailing()
     }

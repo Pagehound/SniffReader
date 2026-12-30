@@ -1,10 +1,29 @@
 package codes.noli.sniffreader.data.pagehound
 
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 
 internal val PagehoundSession.privateLibrariesEnabled get() = privateLibrariesV1 && uploadOptions?.enabled == true
+
+/** Old snapshots are shared-only. Negotiated snapshots also belong to a particular login. */
+internal fun PagehoundSnapshot.librariesFor(s: PagehoundSession): List<JsonObject>? {
+    if (binding != s.binding) return null
+    val cached = Json.parseToJsonElement(libraries)
+    return when {
+        cached is JsonArray && !s.privateLibrariesV1 -> cached.map { it as? JsonObject ?: invalidReply() }
+        cached is JsonObject && s.privateLibrariesV1 && cached.str("login") == s.login -> cached.array("libraries")
+        else -> null
+    }
+}
+
+/** Include even empty shared libraries, independently of upload permissions. */
+internal fun PagehoundSnapshot.sharedLibraries(s: PagehoundSession): Map<String, String> =
+    librariesFor(s).orEmpty().filter {
+        it.str("visibility") == "shared" || !s.privateLibrariesV1 && it.str("visibility").isBlank()
+    }.associate { it.text("id") to it.text("name") }
 
 /** Visibility is an edition property. A shared library may itself be named Private. */
 internal fun JsonObject.libraryId(s: PagehoundSession): String {
@@ -44,7 +63,7 @@ data class UploadOptions(
         val own = destinations.singleOrNull { it.isPrivate }
         val shared = destinations.filterNot { it.isPrivate }
         if (inPrivate || defaultPrivate) return own
-        if (library != null) return shared.singleOrNull { it.name == library }
+        if (library != null) return shared.singleOrNull { it.id == library }
         return if (shared.isEmpty()) own else shared.singleOrNull()
     }
 

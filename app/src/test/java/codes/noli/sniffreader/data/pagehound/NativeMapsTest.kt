@@ -174,9 +174,10 @@ class NativeMapsTest {
         suspend fun catalog(
             reading: Int = 1, listening: Int = 4, seconds: Double = 0.5,
             tied: Boolean = true, preference: String = "together", mapId: String = "good",
-            pageTime: Long = 0, audioTime: Long = 0,
+            pageTime: Long = 0, audioTime: Long = 0, manual: Boolean = false,
         ) {
             fun row(e: PagehoundEntry, place: String) = e.confirmed.patch {
+                if (manual) put("progressActionsV1", true)
                 put("follow", preference)
                 put("tied", tied)
                 put("mapId", mapId)
@@ -376,6 +377,52 @@ class NativeMapsTest {
                 assertFalse("_follow" in move.wire || "_parent" in move.wire || move.wire.bool("consent"))
             }
             assertEquals(1, downloads)
+        }
+    }
+
+    @Test fun finalCheckpointUpdatesBothRevisionsBeforeMarkingATiedPair() = runBlocking {
+        assertTrue(maps.install(account, s, ebook))
+        with(Offline()) {
+            catalog(manual = true)
+            read(1)
+            val start = listening.started(audio.audioId, 47.75)!!
+            val shown = places.progressOptions(id)!!.choices().single {
+                it.scope == ProgressScope.BOTH && it.action == ProgressAction.FINISH
+            }
+            val checkpoint = ProgressCheckpoint(shown)
+            val saved = listening.heard(audio.audioId, 10.25, start.state.localRevision, checkpoint)!!
+            listening.playing = null
+            val current = checkNotNull(checkpoint.saved)
+            assertEquals(saved.localRevision, current.audio!!.localRevision)
+            assertTrue(current.page!!.localRevision > shown.page!!.localRevision)
+            assertTrue(entry("e").json.obj("place")!!.bool("derived"))
+            assertFalse(places.changeProgress(shown))
+            assertTrue(places.changeProgress(current))
+            assertEquals(10.25, heard().seconds!!, 0.0)
+            assertEquals(6L, entry("e").json.obj("place")!!.obj("anchor")!!.long("word"))
+            assertEquals(listOf("read", "listen", "finish"), pending().map { it.body.str("action") })
+        }
+    }
+
+    @Test fun ebookOnlyResetUsesTheFinalFollowAndKeepsTheSavedListeningPosition() = runBlocking {
+        assertTrue(maps.install(account, s, ebook))
+        with(Offline()) {
+            catalog(manual = true)
+            read(1)
+            val start = listening.started(audio.audioId, 47.75)!!
+            val shown = places.progressOptions(id)!!.choices().single {
+                it.scope == ProgressScope.EBOOK && it.action == ProgressAction.RESET
+            }
+            val checkpoint = ProgressCheckpoint(shown)
+            listening.heard(audio.audioId, 10.25, start.state.localRevision, checkpoint)!!
+            listening.playing = null
+            listening.send(audio.audioId)
+            val prepared = checkNotNull(checkpoint.saved)
+            assertTrue(prepared.page!!.localRevision > shown.page!!.localRevision)
+            assertTrue(places.changeProgress(prepared))
+            assertEquals(10.25, heard().seconds!!, 0.0)
+            assertEquals("e", pending().last().item)
+            assertFalse(pending().last().wire.bool("both"))
         }
     }
 

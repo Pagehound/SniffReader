@@ -23,6 +23,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.junit4.ComposeTestRule
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertIsNotDisplayed
@@ -60,6 +61,7 @@ import codes.noli.sniffreader.listen.VoiceTrouble
 import codes.noli.sniffreader.data.SyncLine
 import codes.noli.sniffreader.domain.BookCollection
 import codes.noli.sniffreader.domain.BookSort
+import codes.noli.sniffreader.domain.BookFormat
 import codes.noli.sniffreader.domain.LibraryBook
 import codes.noli.sniffreader.domain.ReadStatus
 import codes.noli.sniffreader.domain.SeriesRules
@@ -220,12 +222,15 @@ abstract class Screens(private val folder: String, private val textSize: Float) 
             if (name == "Library") tab.assertIsSelected()
             if (folder.isNotEmpty()) rule.onNode(hasText(name) and isSelectable()).assertDoesNotExist()
         }
-        val filter = rule.onNodeWithContentDescription("Filters").fetchSemanticsNode().boundsInRoot
+        val filter = rule.onNodeWithContentDescription("Filters").assertWidthIsAtLeast(56.dp).assertHeightIsAtLeast(56.dp).fetchSemanticsNode().boundsInRoot
+        val search = rule.onNodeWithContentDescription("Search").fetchSemanticsNode().boundsInRoot
+        org.junit.Assert.assertEquals(search.right, filter.left, 1f)
+        org.junit.Assert.assertEquals(search.top, filter.top, 1f)
         for (tab in listOf("Series", "Authors", "Genres", "Books")) {
             val choice = if (folder.isEmpty()) rule.onNode(hasText(tab) and isSelectable()) else rule.onNodeWithContentDescription(tab)
             val bounds = choice.assertWidthIsAtLeast(56.dp).assertHeightIsAtLeast(56.dp).fetchSemanticsNode().boundsInRoot
             if (tab == "Books") choice.assertIsSelected()
-            org.junit.Assert.assertTrue("$tab extends beyond Filters", bounds.top >= filter.top && bounds.bottom <= filter.bottom)
+            org.junit.Assert.assertTrue("$tab overlaps Filters", bounds.top >= filter.bottom)
         }
     }
     @Test fun libraryIconsAtLargestText() {
@@ -239,13 +244,16 @@ abstract class Screens(private val folder: String, private val textSize: Float) 
                 }
             }
         }
-        val filter = rule.onNodeWithContentDescription("Filters").fetchSemanticsNode().boundsInRoot
+        val filter = rule.onNodeWithContentDescription("Filters").assertWidthIsAtLeast(56.dp).assertHeightIsAtLeast(56.dp).fetchSemanticsNode().boundsInRoot
+        val search = rule.onNodeWithContentDescription("Search").fetchSemanticsNode().boundsInRoot
+        org.junit.Assert.assertEquals(search.right, filter.left, 1f)
+        org.junit.Assert.assertEquals(search.top, filter.top, 1f)
         for (name in listOf("Books", "Authors", "Series", "Genres")) {
             rule.onNode(hasText(name) and isSelectable()).assertDoesNotExist()
             val choice = rule.onNodeWithContentDescription(name)
             choice.assertIsDisplayed().assertWidthIsAtLeast(56.dp).assertHeightIsAtLeast(56.dp).performClick()
             val bounds = choice.assertIsSelected().fetchSemanticsNode().boundsInRoot
-            org.junit.Assert.assertTrue("$name extends beyond Filters", bounds.top >= filter.top && bounds.bottom <= filter.bottom)
+            org.junit.Assert.assertTrue("$name overlaps Filters", bounds.top >= filter.bottom)
         }
         rule.captureScreen("src/test/screenshots/${folder}home-genres-largest.png")
     }
@@ -300,17 +308,17 @@ abstract class Screens(private val folder: String, private val textSize: Float) 
     @Test fun searchNothing() = search("search-nothing", "submarine")
 
     private val mixed get() = books.mapIndexed { i, b -> if (i in listOf(2, 7, 13)) b.copy(downloaded = false, absent = true, removed = i == 7) else b }
-    @Test fun homeUnread() = home("home-books-unread", library(b = mixed), HomeTab.BOOKS, shelf = Shelf.UNREAD)
+    @Test fun homeUnread() = home("home-books-unread", library(b = mixed), HomeTab.BOOKS, shelf = Shelf.NOT_STARTED)
     @Test fun homeElsewhere() = home("home-books-elsewhere", library(b = mixed), HomeTab.BOOKS, where = Where.ELSEWHERE)
     @Test fun homeEverywhere() = home("home-books-everywhere", library(b = mixed), HomeTab.BOOKS)
-    @Test fun homeRead() = home("home-books-read", library(), HomeTab.BOOKS, shelf = Shelf.READ)
+    @Test fun homeRead() = home("home-books-read", library(), HomeTab.BOOKS, shelf = Shelf.FINISHED)
     @Test fun homeWhere() {
         RuntimeEnvironment.setFontScale(textSize)
         rule.setContent { SrTheme { Box(Modifier.fillMaxSize().padding(top = 40.dp, bottom = 41.dp)) { HomeScreen(library(b = mixed), Settings(), HomeTab.BOOKS, Shelf.ALL, Where.ELSEWHERE, HomeActions(), now) } } }
         rule.onNodeWithContentDescription("Filters").performClick(); rule.waitForIdle()
         rule.captureScreen("src/test/screenshots/${folder}home-books-where.png")
     }
-    @Test fun homeUnreadEmpty() = home("home-books-unread-empty", library(b = books.map { it.copy(status = ReadStatus.FINISHED) }), HomeTab.BOOKS, shelf = Shelf.UNREAD)
+    @Test fun homeUnreadEmpty() = home("home-books-unread-empty", library(b = books.map { it.copy(status = ReadStatus.FINISHED) }), HomeTab.BOOKS, shelf = Shelf.NOT_STARTED)
 
     private val about = "When the last ferry leaves without her brother, Nell Harrow has one night, one lantern and eleven letters to find out why. ".repeat(9).trim()
     private fun page(name: String, b: LibraryBook, online: Boolean = true) = shot(name) { BookScreen(b.copy(description = about), online, BookActions()) }
@@ -447,7 +455,7 @@ abstract class Screens(private val folder: String, private val textSize: Float) 
     @Test fun homeAudioBooks() = home("audio-books", library(b = heard), HomeTab.BOOKS, BookSort.NEWEST)
     @Test fun homeAudioMenu() {
         RuntimeEnvironment.setFontScale(textSize)
-        rule.setContent { SrTheme { Box(Modifier.fillMaxSize().padding(top = 40.dp, bottom = 41.dp)) { HomeScreen(library(b = heard), Settings(bookSort = BookSort.NEWEST), HomeTab.BOOKS, Shelf.ALL, Where.AUDIO, HomeActions(), now) } } }
+        rule.setContent { SrTheme { Box(Modifier.fillMaxSize().padding(top = 40.dp, bottom = 41.dp)) { HomeScreen(library(b = heard), Settings(bookSort = BookSort.NEWEST), HomeTab.BOOKS, Shelf.ALL, Where.ANYWHERE, HomeActions(), now, formatState = mutableStateOf(BookFormat.AUDIOBOOK)) } } }
         rule.onNodeWithContentDescription("Filters").performClick(); rule.waitForIdle()
         rule.captureScreen("src/test/screenshots/${folder}audio-books-where.png")
     }
@@ -600,17 +608,18 @@ abstract class Screens(private val folder: String, private val textSize: Float) 
                 }
             )) { BookScreen(b, true, BookActions()) }
         }
-        rule.onNodeWithText("Your rating · 4 of 5").performClick()
+        rule.onNodeWithText("Your rating").assert(androidx.compose.ui.test.SemanticsMatcher.expectValue(
+            androidx.compose.ui.semantics.SemanticsProperties.StateDescription, "4 of 5")).performClick()
         rule.captureScreen("src/test/screenshots/${folder}pagehound-rating.png")
         rule.onNodeWithContentDescription("3 stars").performClick()
-        rule.onNodeWithText("3 of 5").assertIsDisplayed()
+        rule.onNodeWithContentDescription("3 stars").assertIsSelected()
         rule.onNodeWithText("Clear rating").performClick()
         rule.onNodeWithText("Done").performClick()
         org.junit.Assert.assertEquals(listOf(3, null), writes)
         rule.onNodeWithText("Rate this book").assertIsDisplayed()
         findPage("Read Along update")
         rule.onNodeWithText("Read Along update").performClick()
-        rule.onNodeWithText("You can keep using the current match.").assertIsDisplayed()
+        rule.onNodeWithText("Your current match is still available.").assertIsDisplayed()
         rule.captureScreen("src/test/screenshots/${folder}pagehound-job.png")
     }
 
@@ -618,13 +627,18 @@ abstract class Screens(private val folder: String, private val textSize: Float) 
         val b = heard("Slack Water")
         var at = 102.0
         var saved: Double? = null
+        val marks = mutableStateOf(listOf(SavedMark("m", true, "Chapter six · 42:00")))
         shot("pagehound-player") {
             CompositionLocalProvider(LocalShelfUi provides ShelfUi(
                 capture = { _, audio ->
                     org.junit.Assert.assertTrue(audio)
                     val tapped = at
-                    MarkCapture(elapsed(tapped), true) { saved = tapped; true }
-                }, bookmarks = { listOf(SavedMark("m", true, "Chapter six · 42:00")) },
+                    MarkCapture(elapsed(tapped), true, audio = true) {
+                        saved = tapped
+                        marks.value += SavedMark("new", true, elapsed(tapped), pending = true)
+                        true
+                    }
+                }, bookmarks = { marks.value },
             )) { ListenScreen(b, b.audio!!, playing(b.title, at = 100.0), ListeningSettings(), AudioActions(), {}) }
         }
         rule.onNodeWithContentDescription("Bookmarks").performClick()
@@ -632,8 +646,14 @@ abstract class Screens(private val folder: String, private val textSize: Float) 
         at = 110.0
         rule.onNodeWithText("Add bookmark here").performClick()
         rule.onNodeWithText("Sync pending").assertIsDisplayed()
+        val added = rule.onNodeWithText("Audiobook, 01:42").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val old = rule.onNodeWithText("Audiobook, Chapter six · 42:00").fetchSemanticsNode().boundsInRoot
+        org.junit.Assert.assertTrue(added.bottom <= old.top)
         org.junit.Assert.assertEquals(102.0, saved)
         rule.captureScreen("src/test/screenshots/${folder}pagehound-bookmarks.png")
+        rule.runOnIdle { marks.value = marks.value.map { it.copy(pending = false) } }
+        rule.onNodeWithText("Sync pending").assertDoesNotExist()
+        rule.onNodeWithText("Audiobook, 01:42").assertIsDisplayed()
     }
 
     @Test fun pairedPlayerDownloadingEbook() {
@@ -647,7 +667,14 @@ abstract class Screens(private val folder: String, private val textSize: Float) 
 
     @Test fun voicePaused() = voice("audio-voice-paused", playing(on = false), settings = ListeningSettings(skip = 10))
     @Test fun voiceQuestion() { voice("audio-voice-question", playing(on = false).copy(question = ServerListening(18_720.0, false))); rule.onNodeWithText("Stay here").assertIsDisplayed() }
-    @Test fun voiceContents() = voice("audio-voice-contents", playing(), contents = true)
+    @Test fun voiceContents() {
+        voice("audio-voice-contents", playing(), contents = true)
+        val header = rule.onNodeWithText("Contents").fetchSemanticsNode().boundsInRoot
+        for (action in listOf("Previous chapter", "Next chapter")) {
+            val button = rule.onNodeWithText(action).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            org.junit.Assert.assertTrue(header.bottom <= button.top)
+        }
+    }
     @Test fun voicePanel() { voice("audio-voice-panel", playing().copy(stopAfter = StopAfter.CHAPTER), settings = ListeningSettings(speed = 1.2f), panel = true); rule.onNodeWithText("60 min").assertIsDisplayed() }
     @Test fun voiceTrouble() = voice("audio-voice-format", playing(on = false).copy(trouble = VoiceTrouble.FORMAT))
     @Test fun voiceOffline() = voice("audio-voice-offline", playing("Slack Water", on = false).copy(trouble = VoiceTrouble.OFFLINE, chapters = emptyList()), "Slack Water")
@@ -730,6 +757,13 @@ abstract class Screens(private val folder: String, private val textSize: Float) 
         rule.captureScreen("src/test/screenshots/${folder}audio-settings.png")
         findPage("Automatic downloads")
         tab("Read Along")
+        rule.onNodeWithText("When switching formats").assertIsDisplayed()
+        val choices = listOf("Ask me", "Keep together", "Keep separate").map {
+            rule.onNodeWithText(it).assertIsDisplayed().assertHeightIsAtLeast(56.dp).fetchSemanticsNode().boundsInRoot
+        }
+        org.junit.Assert.assertTrue(choices.zipWithNext().all { (first, next) ->
+            first.bottom <= next.top || first.right <= next.left
+        })
         rule.captureScreen("src/test/screenshots/${folder}audio-settings-2.png")
         findPage("Analysis on battery")
         findPage("Gentle")
