@@ -10,6 +10,7 @@ import codes.noli.sniffreader.data.local.RecordingEntity
 import codes.noli.sniffreader.domain.Sound
 import codes.noli.sniffreader.domain.sharedLevels
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
@@ -229,6 +230,30 @@ class NativeWaveformsTest {
         reply = { ok(json(first)) }
         waves.keep()
         assertNotNull(waves.shapes.value["ph:$sound"])
+    }
+
+    @Test fun `a book on the screen is not fetched twice`() = runBlocking {
+        val began = CountDownLatch(1)
+        val go = CountDownLatch(1)
+        reply = { began.countDown(); go.await(20, TimeUnit.SECONDS); ok(json(first)) }
+        val visible = async(Dispatchers.IO) { waves.load(ref()) }
+        withContext(Dispatchers.IO) { assertTrue(began.await(20, TimeUnit.SECONDS)) }
+        val pass = async(Dispatchers.IO) { waves.keep() }
+        kotlinx.coroutines.delay(300)
+        go.countDown()
+        visible.await(); pass.await()
+        assertEquals(1, asked.size)
+    }
+
+    @Test fun `the screen's thread neither waits nor reads`() {
+        val screen = java.util.concurrent.Executors.newSingleThreadExecutor()
+        val used = CopyOnWriteArrayList<Thread>()
+        h.whenAskedForRoom = { used += Thread.currentThread(); Long.MAX_VALUE }
+        try {
+            val own = screen.submit<Thread> { Thread.currentThread() }.get()
+            runBlocking(screen.asCoroutineDispatcher()) { waves.load(ref()) }
+            assertTrue(used.isNotEmpty() && own !in used)
+        } finally { screen.shutdown() }
     }
 
     @Test fun `a refusal is not repeated and an outage ends the pass`() = runBlocking {

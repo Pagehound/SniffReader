@@ -91,12 +91,14 @@ class NativeWaveforms(
                 if (entry.kind != "audio" || entry.audioId !in here) continue
                 val ref = ref(entry.audioId, entry.confirmed) ?: continue
                 // Not whether it's in memory: that may have been shown without room to save it.
-                if (refused[ref.itemId] == ref.version || files.waveform(a, entry.bookId, ref.generation).isFile) continue
+                val file = files.waveform(a, entry.bookId, ref.generation)
+                if (refused[ref.itemId] == ref.version || file.isFile) continue
                 if (!files.hasSpace() || !s.allows(client.current())) return@withLock
                 try {
-                    locks.withLock(ref.itemId) { fetch(a, s, entry.bookId, ref) }
+                    // The player may have just fetched it, and the shelf may have changed since the list was read.
+                    locks.withLock(ref.itemId) { if (!file.isFile && live(s, ref) != null) fetch(a, s, entry.bookId, ref) }
                 } catch (e: IOException) {
-                    if (e !is PagehoundError || e.code == 401 || e.code == 429 || e.code >= 500) return@withLock
+                    if ((e as? PagehoundError)?.code !in setOf(0, 403, 404)) return@withLock
                     refused[ref.itemId] = ref.version
                 }
             }

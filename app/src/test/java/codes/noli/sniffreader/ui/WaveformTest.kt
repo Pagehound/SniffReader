@@ -15,7 +15,10 @@ import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import codes.noli.sniffreader.data.Library
@@ -91,16 +94,14 @@ class WaveformTest {
 
     private fun onlyAMinuteOrASeekRedraws(surfaces: Int) {
         val first = draws()
-        assertTrue("$first", first >= surfaces)
         repeat(5) { play(10); assertEquals(first, draws()) }
         // Something else on the shelf has changed.
         rule.runOnIdle { ui = ui.copy(pending = 3) }
         assertEquals(first, draws())
         play(10)
-        val minute = draws()
-        assertTrue("$first $minute", minute >= first + surfaces)
+        assertEquals(first + surfaces, draws())
         rule.runOnIdle { goTo(700.0) }
-        assertTrue(draws() >= minute + surfaces)
+        assertEquals(first + 2 * surfaces, draws())
     }
 
     @Test fun playerKeepsStillForAMinute() {
@@ -108,20 +109,21 @@ class WaveformTest {
         onlyAMinuteOrASeekRedraws(1)
     }
 
-    @Test fun homeKeepsTheCardAndTheStripStillForAMinute() {
+    private fun showApp() {
         val session = Session.SignedIn(Account("https://books.example.com", "reader", "x", "d"), expired = false)
         show { MainScreen(MainState(session, Library(listOf(saved), emptyMap(), SyncLine.UpToDate(1), 1, "OK"), Settings(), 2), SignInState(), "1", true, MainActions(), audio = AudioState(playing)) }
+    }
+
+    @Test fun homeKeepsTheCardAndTheStripStillForAMinute() {
+        showApp()
         onlyAMinuteOrASeekRedraws(2)
     }
 
-    @Test fun bookPageKeepsStillForAMinute() {
-        val heard = { ui.copy(heard = VoiceNow(playing.copy(at = 100.0), 1f)) }
-        rule.setContent {
-            CompositionLocalProvider(LocalShelfUi provides ui) { SrTheme { Box(Modifier.testTag("page")) { BookScreen(saved, true, BookActions()) } } }
-        }
-        rule.runOnIdle { ui = heard() }
-        val first = draws()
-        repeat(3) { play(10); assertEquals(first, draws()) }
+    @Test fun bookPageAndTheStripKeepStillForAMinute() {
+        showApp()
+        rule.onAllNodesWithText("Coast")[0].performClick()
+        rule.onNodeWithContentDescription("More").assertExists()
+        onlyAMinuteOrASeekRedraws(2)
     }
 
     @Test fun reReadingTheShelfKeepsThePictureAndAMissingWaveformDoesNot() {

@@ -152,7 +152,10 @@ class AppContainer(context: Context) {
         it.merge = positions::merge
     }
     val hosted = PagehoundLibrary(db, accounts, pagehound, nativeStore, catalog, importer, positions, sounds, voice, queue, ::queueMaps)
-        .also { it.synced = { scope.launch { waveforms.keep() } } }
+        .also { it.synced = { keeping = scope.launch { waveforms.keep() } } }
+    /** For a worker: Android may stop the app as soon as that's over. */
+    @Volatile var keeping: kotlinx.coroutines.Job? = null
+        private set
     suspend fun queueMaps() {
         val s = pagehound.current()?.takeIf { !it.expired && it.download } ?: return
         val a = accounts.current()?.takeIf { it.binding == s.binding } ?: return

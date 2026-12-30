@@ -215,8 +215,7 @@ class PagehoundWorker(context: Context, params: WorkerParameters) : CoroutineWor
         val expected = inputData.getString(ACCOUNT)
         if (expected != null && expected != s.binding) return Result.success()
         val result = app.library.syncHosted(s.binding)
-        // Android may stop the app as soon as this work is over.
-        if (result == SyncResult.OK) app.waveforms.keep()
+        app.keeping?.join()
         return when (result) {
             SyncResult.OFFLINE, SyncResult.FAILED -> if (runAttemptCount < 5) Result.retry() else Result.success()
             else -> Result.success()
