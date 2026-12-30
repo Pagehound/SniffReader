@@ -4,7 +4,9 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import codes.noli.sniffreader.data.Harness
 import codes.noli.sniffreader.data.PlainBox
 import codes.noli.sniffreader.data.SyncResult
+import codes.noli.sniffreader.domain.WaveformRetry
 import codes.noli.sniffreader.domain.WaveformStatus
+import codes.noli.sniffreader.domain.WaveformWork
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -263,18 +265,30 @@ class NativeActivityTest {
         screen.cancelAndJoin()
     }
 
-    @Test fun `a request that began earlier is no answer`() = runBlocking {
+    @Test fun `it is not sent twice however often the screen is opened before there is an answer`() = runBlocking {
         val go = java.util.concurrent.CountDownLatch(1)
-        reply = { go.await(10, java.util.concurrent.TimeUnit.SECONDS); ok(1, 3, 2, "b") }
+        sent += "an earlier one, so that this one is lost"
         val screen = hold()
-        until("on its way") { asked.get() == 1 }
-        val fresh = scope.launch { activity.refreshed() }
-        delay(4 * tick)
-        assertTrue(fresh.isActive)
-        go.countDown()
-        fresh.join()
-        assertTrue(asked.get() >= 2)
+        until("known") { activity.status.value != null }
+        // A request that's already on its way says nothing about what comes after it.
+        reply = { go.await(10, java.util.concurrent.TimeUnit.SECONDS); ok(1, 3, 2, "b") }
+        val n = asked.get()
+        until("on its way") { asked.get() > n }
+        activity.tryAgain("b")
+        until("lost") { activity.retry.value?.lost == true }
         screen.cancelAndJoin()
+        val again = hold()
+        for (i in 1..3) { activity.tryAgain("b"); activity.tryAgain(WaveformWork.ALL); delay(tick) }
+        assertEquals(WaveformRetry("b", busy = true, lost = true), activity.retry.value)
+        assertEquals(2, sent.size)
+        go.countDown()
+        until("answered") { activity.retry.value?.busy == false }
+        activity.tryAgain("b")
+        until("sent") { sent.size == 3 }
+        // Nobody waits for the answer of a login that's gone.
+        client.signOut(session)
+        until("signed out") { activity.retry.value == null }
+        again.cancelAndJoin()
     }
 
     @Test fun `trying again names one book or none and says if it did not arrive`() = runBlocking {
@@ -283,16 +297,20 @@ class NativeActivityTest {
         until("first") { asked.get() > 0 }
         quiet(asked)
         val n = asked.get()
-        assertTrue(activity.retry("b"))
+        activity.tryAgain("b")
         until("asks at once") { asked.get() > n }
-        assertFalse(activity.retry(""))
+        until("done") { activity.retry.value == WaveformRetry("b", busy = false) }
+        activity.tryAgain(WaveformWork.ALL)
+        until("lost") { activity.retry.value == WaveformRetry("", busy = false, lost = true) }
         assertEquals(listOf("""{"area":"activity","action":"retry-waveforms","values":{"item":"b"}}""", """{"area":"activity","action":"retry-waveforms"}"""), sent)
         screen.cancelAndJoin()
         for (less in listOf(""""analyze":true""", """"nativeManage":true""")) {
             rights = less
             login()
             assertFalse(client.current()!!.canRetryWaveforms)
-            assertFalse(activity.retry("b"))
+            until("another login") { activity.retry.value == null }
+            activity.tryAgain("b")
+            until("refused") { activity.retry.value == null }
         }
         assertEquals(2, sent.size)
     }

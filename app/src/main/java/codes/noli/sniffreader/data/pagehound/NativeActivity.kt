@@ -3,7 +3,9 @@ package codes.noli.sniffreader.data.pagehound
 import codes.noli.sniffreader.data.SyncResult
 import codes.noli.sniffreader.data.local.SniffDb
 import codes.noli.sniffreader.domain.WaveformNews
+import codes.noli.sniffreader.domain.WaveformRetry
 import codes.noli.sniffreader.domain.WaveformStatus
+import codes.noli.sniffreader.domain.WaveformWork
 import codes.noli.sniffreader.log.SrLog
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -77,6 +79,7 @@ class NativeActivity(
     private val minute = tick * 6
     private val state = MutableStateFlow<WaveformStatus?>(null)
     override val status: StateFlow<WaveformStatus?> = state
+    override val retry = MutableStateFlow<WaveformRetry?>(null)
     private val holders = MutableStateFlow(emptySet<Holder>())
     private val asked = Channel<Unit>(Channel.CONFLATED)
     /** Requests are numbered. The last one that began, and the last one that was answered. */
@@ -87,7 +90,10 @@ class NativeActivity(
         scope.launch(Dispatchers.IO) {
             var last: Any? = null
             combine(client.session, online, ::Login).distinctUntilChanged { a, b -> a.key == b.key }.collectLatest { login ->
-                if (login.key == null || login.key != last) state.value = null
+                if (login.key == null || login.key != last) {
+                    state.value = null
+                    retry.value = null
+                }
                 last = login.key
                 val s = login.session?.takeIf { login.key != null } ?: return@collectLatest
                 holders.map { it.isNotEmpty() }.distinctUntilChanged().collectLatest { held ->
@@ -110,26 +116,28 @@ class NativeActivity(
         try { awaitCancellation() } finally { holders.update { it - holder } }
     }
 
-    override suspend fun retry(recording: String?): Boolean = withContext(Dispatchers.IO) {
-        val s = client.current()?.takeIf { it.canRetryWaveforms } ?: return@withContext false
-        try {
-            client.request(s, "/v1/manage", buildJsonObject {
-                put("area", "activity")
-                put("action", "retry-waveforms")
-                if (!recording.isNullOrEmpty()) put("values", buildJsonObject { put("item", recording) })
-            }).bool("changed")
-        } catch (_: IOException) {
-            false
-        } finally {
-            // The answer may have been lost on the way back.
+    override fun tryAgain(recording: String) {
+        val before = retry.value
+        if (before?.busy == true || !retry.compareAndSet(before, WaveformRetry(recording))) return
+        scope.launch(Dispatchers.IO) {
+            // Another login has nothing to do with it any more.
+            val s = client.current()?.takeIf { it.canRetryWaveforms } ?: return@launch retry.update { null }
+            val lost = try {
+                !client.request(s, "/v1/manage", buildJsonObject {
+                    put("area", "activity")
+                    put("action", "retry-waveforms")
+                    if (recording != WaveformWork.ALL) put("values", buildJsonObject { put("item", recording) })
+                }).bool("changed")
+            } catch (_: IOException) {
+                true
+            }
+            val last = began.value
+            retry.update { it?.copy(lost = lost) }
             asked.trySend(Unit)
+            // It may have arrived without an answer. Not again before a later request has said so.
+            combine(answered, retry) { number, now -> number > last || now == null }.first { it }
+            retry.update { it?.copy(busy = false) }
         }
-    }
-
-    override suspend fun refreshed() {
-        val last = began.value
-        asked.trySend(Unit)
-        answered.first { it > last }
     }
 
     private suspend fun run(s: PagehoundSession) = coroutineScope {

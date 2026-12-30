@@ -33,9 +33,9 @@ import codes.noli.sniffreader.domain.LibraryBook
 import codes.noli.sniffreader.domain.ReadStatus
 import codes.noli.sniffreader.domain.WaveformBook
 import codes.noli.sniffreader.domain.WaveformNews
+import codes.noli.sniffreader.domain.WaveformRetry
 import codes.noli.sniffreader.domain.WaveformStatus
 import codes.noli.sniffreader.listen.Playing
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
@@ -57,14 +57,12 @@ class WaveformStatusTest {
         override val status = MutableStateFlow(first)
         val watching = mutableListOf<String?>()
         val retried = mutableListOf<String?>()
-        var answer = CompletableDeferred<Boolean>()
         override suspend fun watch(recording: String?) {
             watching += recording
             try { awaitCancellation() } finally { watching -= recording }
         }
-        override suspend fun retry(recording: String?): Boolean { retried += recording; return answer.await() }
-        var fresh = CompletableDeferred<Unit>()
-        override suspend fun refreshed() = fresh.await()
+        override val retry = MutableStateFlow<WaveformRetry?>(null)
+        override fun tryAgain(recording: String) { retried += recording; retry.value = WaveformRetry(recording) }
     }
 
     private fun book(id: Long, title: String, item: String = "ph:-$id") = LibraryBook(bookId = id, title = title, sortTitle = title.lowercase(), authors = listOf("Lee"),
@@ -169,19 +167,19 @@ class WaveformStatusTest {
         rule.onNodeWithText("Try again").performClick()
         rule.waitForIdle()
         rule.onNodeWithText("Try again").assertIsNotEnabled()
-        rule.runOnIdle { news.answer.complete(false) }
-        shows("Couldn’t reach Pagehound. Try again.")
-        // It may have arrived all the same, so not before there's news.
+        rule.runOnIdle { news.retry.value = news.retry.value!!.copy(lost = true) }
+        shows("Couldn’t reach Pagehound.")
+        // Closing the sheet doesn't make it forget.
+        back()
+        rule.onNodeWithContentDescription("Activity").performClick()
         rule.onNodeWithContentDescription("Try again, Volume 4").assertIsNotEnabled()
-        rule.runOnIdle { news.fresh.complete(Unit) }
-        news.answer = CompletableDeferred(true)
-        rule.waitForIdle()
+        rule.runOnIdle { news.retry.value = news.retry.value!!.copy(busy = false) }
         rule.onNodeWithText("Try again").performClick()
         rule.waitForIdle()
         gone("Couldn’t reach Pagehound")
         assertEquals(listOf<String?>("r4", "r4"), news.retried)
         // All of them at once, and only for someone who may.
-        rule.runOnIdle { news.status.value = base.copy(failed = (4..7).associate { "r$it" to 1L }) }
+        rule.runOnIdle { news.retry.value = null; news.status.value = base.copy(failed = (4..7).associate { "r$it" to 1L }) }
         shows("4 books couldn’t be read")
         rule.onNodeWithText("Try all again").performClick()
         rule.waitForIdle()

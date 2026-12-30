@@ -10,10 +10,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -29,7 +26,6 @@ import codes.noli.sniffreader.domain.BookJob
 import codes.noli.sniffreader.domain.WorkGroup
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.launch
 
 /** What's being done for her books, each of them once. For the Activity sheet. */
 @Composable
@@ -44,25 +40,15 @@ internal fun WorkList(tasks: List<ShelfTask>) {
         .collectAsStateWithLifecycle(news.status.value?.copy(secondsLeft = null))
     val heard = remember(status) { System.currentTimeMillis() }
     summary?.let { Summary(it) }
-    var sending by remember { mutableStateOf<String?>(null) }
-    var failed by remember { mutableStateOf<String?>(null) }
-    val scope = rememberCoroutineScope()
+    val asked by news.retry.collectAsStateWithLifecycle()
     val groups = WaveformWork.arrange(tasks.map { BookJob(it.bookId, it.title, it.detail) }, status, ui.recordings.values.toList(), heard)
     groups.forEachIndexed { i, group ->
         key(group.bookId ?: group.retry ?: "alone $i") {
             val open = tasks.firstOrNull { if (group.bookId == null) group.retry == null && it.bookId == null && it.title == group.title else it.bookId == group.bookId }?.open
                 ?: group.bookId?.let { id -> ui.onBook?.let { { it(id) } } }
             val retry = group.retry?.takeIf { ui.canRetryWaveforms }
-            Group(group, open, retry?.let { if (it == WaveformWork.ALL) "Try all again" else "Try again" }, sending == null, failed == group.retry && retry != null) {
-                sending = retry
-                failed = null
-                scope.launch {
-                    if (!news.retry(retry)) failed = retry
-                    // It may have arrived all the same. Not again before the server has said so.
-                    news.refreshed()
-                    sending = null
-                }
-            }
+            Group(group, open, retry?.let { if (it == WaveformWork.ALL) "Try all again" else "Try again" },
+                asked?.busy != true, asked?.lost == true && asked?.recording == retry) { retry?.let(news::tryAgain) }
         }
     }
 }
@@ -90,7 +76,7 @@ private fun Group(group: WorkGroup, open: (() -> Unit)?, retry: String?, ready: 
         if (open != null) GlyphMark(Glyph.FORWARD, 26.dp)
     }
     if (retry != null) Column(Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
-        if (failed) Label("Couldn’t reach Pagehound. Try again.", Type.strong, Modifier.padding(bottom = 8.dp).semantics { liveRegion = LiveRegionMode.Polite })
+        if (failed) Label("Couldn’t reach Pagehound.", Type.strong, Modifier.padding(bottom = 8.dp).semantics { liveRegion = LiveRegionMode.Polite })
         SrButton(retry, onRetry, Modifier.semantics { if (group.bookId != null) contentDescription = "$retry, ${group.title}" }, enabled = ready)
     }
 }

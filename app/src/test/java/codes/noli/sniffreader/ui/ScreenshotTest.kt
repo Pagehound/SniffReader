@@ -152,9 +152,23 @@ abstract class Screens(private val folder: String, private val textSize: Float) 
     /** Every retry can still be reached, on a page of its own if it has to be. */
     @Test fun activityWaveformsLargest() {
         largest("activity-waveforms-largest", "Sync now") { ActivitySheet(WaveformStatus(13, 47, 33, "r0", 1140, failed = mapOf("r1" to later))) }
-        findPage("Try again")
-        val button = rule.onNodeWithText("Try again").assertIsDisplayed().fetchSemanticsNode()
-        org.junit.Assert.assertTrue(button.boundsInRoot.height >= button.size.height - 1)
+        reaches("Try again")
+    }
+    private fun reaches(label: String) {
+        findPage(label)
+        val button = rule.onNodeWithText(label).fetchSemanticsNode()
+        org.junit.Assert.assertTrue("$label is cut off: ${button.boundsInRoot}", button.boundsInRoot.height >= button.size.height - 1 &&
+            button.boundsInRoot.bottom <= rule.onRoot().fetchSemanticsNode().boundsInRoot.bottom - with(rule.density) { 41.dp.toPx() })
+    }
+    /** Nothing between the summary and the failure, which has every line there can be. */
+    @Test fun activityFailuresLargestStayReachable() {
+        val status = mutableStateOf(WaveformStatus(13, 47, 33, resting = true, failed = mapOf("r2" to later)))
+        largest("activity-waveforms-resting-largest", "Sync now") { ActivitySheet(status.value) }
+        reaches("Try again")
+        rule.runOnIdle { status.value = WaveformStatus(1, 6, 1, resting = true, failed = (4..7).associate { "r$it" to later }) }
+        rule.waitForIdle()
+        while (rule.onNodeWithContentDescription("Previous page").isDisplayed() && !rule.onNodeWithText("Sync now").isDisplayed()) rule.onNodeWithContentDescription("Previous page").performClick()
+        reaches("Try all again")
     }
 
     @Composable private fun NotedPlayer(status: WaveformStatus) {

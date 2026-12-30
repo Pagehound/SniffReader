@@ -21,22 +21,25 @@ data class WaveformStatus(
     val settled get() = waiting == 0 || resting && current == null
 }
 
+/** [busy] until the server has said how things are since. [lost]: there was no answer, though it may have arrived. */
+data class WaveformRetry(val recording: String, val busy: Boolean = true, val lost: Boolean = false)
+
 /** What's known of it, and who wants to know. */
 interface WaveformNews {
     /** Null while offline or signed out, and on a server that doesn't say. */
     val status: StateFlow<WaveformStatus?>
     /** Held by a screen for as long as it's in front. [recording]: the one it's waiting for. What's known stays when it lets go. */
     suspend fun watch(recording: String? = null)
-    /** Null: all of them. False if there was no answer, though the request may have arrived. */
-    suspend fun retry(recording: String? = null): Boolean
-    /** Until the server has said how things are from now on. */
-    suspend fun refreshed()
+    /** The last thing she asked to be tried again, also after the screen was closed and opened. */
+    val retry: StateFlow<WaveformRetry?>
+    /** [WaveformWork.ALL], or one recording. Ignored while another one is busy. */
+    fun tryAgain(recording: String)
 
     object None : WaveformNews {
         override val status = MutableStateFlow<WaveformStatus?>(null)
         override suspend fun watch(recording: String?) { awaitCancellation() }
-        override suspend fun retry(recording: String?) = false
-        override suspend fun refreshed() {}
+        override val retry = MutableStateFlow<WaveformRetry?>(null)
+        override fun tryAgain(recording: String) {}
     }
 }
 

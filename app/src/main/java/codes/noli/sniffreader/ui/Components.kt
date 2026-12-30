@@ -541,11 +541,18 @@ fun PagedColumn(modifier: Modifier = Modifier, wrap: Boolean = false, content: @
         if (rows.sumOf { it.height } > room.maxHeight) {
             val height = room.maxHeight - Dim.touch.roundToPx()
             var used = 0
-            for ((i, row) in rows.withIndex()) {
-                val tied = found[i].layoutId == WithTheNext
-                val needed = row.height + if (tied) rows.getOrNull(i + 1)?.height ?: 0 else 0
-                if (used > 0 && used + needed > height && found[i - 1].layoutId != WithTheNext) { starts += i; used = 0 }
-                used += row.height
+            var i = 0
+            while (i < rows.size) {
+                var last = i
+                while (last < rows.lastIndex && found[last].layoutId == WithTheNext) last++
+                val block = i..last
+                // Rows that belong together but don't fit on one page still all have to be reachable.
+                for (part in if (block.sumOf { rows[it].height } <= height) listOf(block) else block.map { it..it }) {
+                    val needed = part.sumOf { rows[it].height }
+                    if (used > 0 && used + needed > height) { starts += part.first; used = 0 }
+                    used += needed
+                }
+                i = last + 1
             }
         }
         pages[0] = starts.size
