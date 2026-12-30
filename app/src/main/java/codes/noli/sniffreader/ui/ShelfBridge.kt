@@ -22,6 +22,7 @@ import codes.noli.sniffreader.domain.Place
 import codes.noli.sniffreader.domain.Places
 import codes.noli.sniffreader.domain.Proof
 import codes.noli.sniffreader.domain.ReadStatus
+import codes.noli.sniffreader.domain.WaveformBook
 import codes.noli.sniffreader.domain.isFolderAudio
 import codes.noli.sniffreader.domain.oneLine
 import codes.noli.sniffreader.listen.Playing
@@ -62,7 +63,7 @@ fun rememberShelfUi(
     review: () -> Unit = {},
     openBook: (Long) -> Unit = {},
 ): ShelfUi {
-    val loading = remember(app) { ShelfUi(edition = { unavailable }, waveforms = app.waveforms, resolved = false) }
+    val loading = remember(app) { ShelfUi(edition = { unavailable }, waveforms = app.waveforms, news = app.activity, resolved = false) }
     val accountSession by app.accounts.session.collectAsStateWithLifecycle(null)
     val session by app.pagehound.session.collectAsStateWithLifecycle(null)
     val account = (accountSession as? Session.SignedIn)?.account ?: return loading
@@ -354,6 +355,9 @@ private class ShelfBridge(
         val waveforms = shown.mapNotNull { it.audio?.takeIf(Edition::hosted) }.mapNotNull { audio ->
             NativeWaveforms.ref(audio.key, audio.data, connected, state.synced)
         }.associateBy { it.itemId }
+        val recordings = shown.mapNotNull { book -> book.audio?.takeIf(Edition::hosted)?.let { audio ->
+            audio.key to WaveformBook(audio.serverId, book.id, book.row.book.title, audio.key in waveforms)
+        } }.toMap()
 
         for (book in shown) {
             val id = book.id
@@ -368,7 +372,7 @@ private class ShelfBridge(
             if (job != null && book.text != null && (book.text.data.jobState() in activeJobs ||
                     book.text.data.str("analysisPending").isNotBlank())) {
                 val percent = job.percent?.let { " ($it%)" }.orEmpty()
-                tasks += ShelfTask(book.row.book.title, "Pagehound\n${job.status}$percent") { openBook(id) }
+                tasks += ShelfTask(book.row.book.title, "Pagehound\n${job.status}$percent", id) { openBook(id) }
             }
             if (id != selected) continue
             if (listOfNotNull(book.text, book.audio).none { it.data.objects("bookmarks").isNotEmpty() }) continue
@@ -408,6 +412,10 @@ private class ShelfBridge(
             onRemoveMark = { id, mark -> original[id to mark]?.let { write { app.positions.remove(it) } } },
             waveform = waveforms::get,
             waveforms = app.waveforms,
+            recordings = recordings,
+            news = app.activity,
+            canRetryWaveforms = session?.canRetryWaveforms == true,
+            onBook = openBook,
         )
     }
 

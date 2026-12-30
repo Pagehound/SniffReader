@@ -283,6 +283,7 @@ internal class VoiceSample(p: Playing, speed: Float, now: Long = android.os.Syst
 /** At the bottom of every page of the library. */
 @Composable
 fun VoiceStrip(playing: Playing, speed: Float, onToggle: () -> Unit, onClose: (() -> Unit)? = null, v: VoiceNow = rememberVoice(playing, speed), onOpen: () -> Unit) {
+    AwaitWaveform(playing.itemId)
     Column(Modifier.background(Ink.White)) {
         Edge()
         Row(Modifier.fillMaxWidth().height(64.dp).clickable(role = Role.Button, onClickLabel = "Open the audiobook", onClick = onOpen).padding(end = 16.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -366,7 +367,7 @@ fun ListenScreen(
                     val side = minOf(maxWidth*.54f, maxHeight - 134.dp)
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         val path = audio.coverPath ?: book.coverPath.takeIf { !book.hasText }
-                        if (side >= 116.dp && path != null) Cover(path, book.title, side/1.5f, square = true, side = side)
+                        if (side >= 80.dp && path != null) Cover(path, book.title, side/1.5f, square = true, side = side)
                         Label(book.title, if (this@BoxWithConstraints.maxHeight < 240.dp) Type.book else Type.screen,
                             Modifier.padding(top = 12.dp), lines = 2, align = TextAlign.Center)
                         Label(book.byline, Type.body, Modifier.padding(top = 4.dp), lines = 1, align = TextAlign.Center)
@@ -453,6 +454,8 @@ private fun PlayerTransport(
             GlyphMark(Glyph.FORWARD, 24.dp)
         }
         BookWaveform(playing.itemId, v.progress, Modifier.height(if (narrow) 48.dp else 64.dp), playhead = true)
+        WaveformNote(playing.itemId)
+        AwaitWaveform(playing.itemId)
         Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), Arrangement.SpaceBetween) {
             Label(elapsed(v.shown), Type.strong)
             Label(v.bookLeft, Type.quiet)

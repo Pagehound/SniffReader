@@ -30,9 +30,16 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import codes.noli.sniffreader.domain.LibraryBook
 import codes.noli.sniffreader.domain.Shape
 import codes.noli.sniffreader.domain.Sound
+import codes.noli.sniffreader.domain.WaveformBook
+import codes.noli.sniffreader.domain.WaveformState
+import codes.noli.sniffreader.domain.WaveformStatus
+import codes.noli.sniffreader.domain.WaveformWork
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.map
@@ -55,6 +62,50 @@ internal fun BookWaveform(itemId: String, progress: Double, modifier: Modifier =
         .collectAsState(source.shapes.value[itemId])
     if (ref != null) LaunchedEffect(source, ref) { source.load(ref) }
     SoundBars(shape?.takeIf { !ui.resolved || it.generation == ref?.generation }, progress, modifier, playhead)
+}
+
+/** The recording behind [itemId], if it's Pagehound's. While the shelf is read again the last one stays. */
+@Composable
+private fun rememberRecording(itemId: String): WaveformBook? {
+    val ui = LocalShelfUi.current
+    val last = remember(itemId) { arrayOf(ui.recordings[itemId]) }
+    if (ui.resolved) last[0] = ui.recordings[itemId]
+    return last[0]
+}
+
+/** Asks for news as long as this is in front of her. */
+@Composable
+internal fun WatchWaveforms(recording: String? = null) {
+    val news = LocalShelfUi.current.news
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(news, recording, lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) { news.watch(recording) }
+    }
+}
+
+/** For a player with an even line: its waveform comes in as soon as there is one. */
+@Composable
+internal fun AwaitWaveform(itemId: String) {
+    rememberRecording(itemId)?.takeIf { !it.measured }?.let { WatchWaveforms(it.recording) }
+}
+
+/** Why there's an even line, and where to see more. Nothing on a server that doesn't say. */
+@Composable
+internal fun WaveformNote(itemId: String) {
+    val ui = LocalShelfUi.current
+    val book = rememberRecording(itemId) ?: return
+    fun words(s: WaveformStatus?) = s?.let { WaveformWork.note(it, book.recording, book.measured) to
+        (WaveformWork.state(it, book.recording, book.measured) != WaveformState.UNAVAILABLE) }
+    val (text, more) = remember(ui.news, book) { ui.news.status.map(::words).distinctUntilChanged() }
+        .collectAsState(words(ui.news.status.value)).value ?: return
+    if (text == null) return
+    val open = ui.onActivity.takeIf { more }
+    Row(Modifier.fillMaxWidth().heightIn(min = Dim.touch)
+        .then(if (open != null) Modifier.clickable(role = Role.Button, onClick = open) else Modifier),
+        verticalAlignment = Alignment.CenterVertically) {
+        Label(text, Type.quiet, Modifier.weight(1f))
+        if (open != null) Label("See progress", Type.strong, Modifier.padding(start = 12.dp), lines = 1)
+    }
 }
 
 @Composable

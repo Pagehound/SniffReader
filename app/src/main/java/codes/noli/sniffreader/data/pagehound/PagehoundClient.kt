@@ -57,6 +57,8 @@ data class PagehoundSession(
     val login: String = UUID.randomUUID().toString(),
     val privateLibrariesV1: Boolean = false,
     val uploadOptions: UploadOptions? = null,
+    /** This login may send management requests. Older ones need a fresh sign-in. */
+    val nativeManage: Boolean = false,
 ) {
     internal fun sameAccount(s: PagehoundSession) =
         server == s.server && instance == s.instance && generation == s.generation && userId == s.userId
@@ -231,7 +233,7 @@ class PagehoundClient(
         return s.copy(username = o.text("username"), download = o.bool("download"), analyze = o.bool("analyze"),
             manage = o.bool("manage"), metadata = o.bool("metadata"),
             markRead = o.bool("markRead"), finishRevision = o.long("finishRevision"),
-            uploadOptions = UploadOptions.from(o, s.privateLibrariesV1))
+            uploadOptions = UploadOptions.from(o, s.privateLibrariesV1), nativeManage = o.bool("nativeManage"))
     }
 
     /** Null means this login predates device registration and needs a fresh sign-in. */

@@ -177,6 +177,8 @@ class AppContainer(context: Context) {
     val library = LibraryRepository(db, db.library(), cwa, accounts, files, covers, downloader, progress, collections, details, lookups,
         queue, settings, folder, FolderLibrary(db.library(), accounts, folder, files, covers, ReadiumEpubReader(context), progress, recordings::partFrom, recordings::parting, db = db), recordings, absAccounts, db.audio(), online, sounds.index.scanner(folder, covers))
 
+    val activity = NativeActivity(db, pagehound, scope, online, hosted.lastSync::first, library::syncHosted)
+
     private val remoteNotice = PagehoundNotice(context)
     internal val tracked = remoteNotice.jobs(db, pagehound).shareIn(scope, SharingStarted.Lazily, replay = 1)
 
