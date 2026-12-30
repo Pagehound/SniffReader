@@ -307,7 +307,7 @@ fun MainScreen(state: MainState, signIn: SignInState, version: String, refreshAv
 
     val shown = if (top?.substringBefore(' ') in listOf("audio", "book", "editions", "along")) books.firstOrNull { it.bookId.toString() == which }?.let(state.library.copies::display) else null
     val waiting = shown?.audio?.takeIf { it.onItsWay || it.failed }
-    val active = if (top == null || waiting != null) audio.downloading.collectAsStateWithLifecycle(null).value
+    val active = if (top == null || top == "activity" || waiting != null) audio.downloading.collectAsStateWithLifecycle(null).value
         ?.takeIf { it.accountKey == session.account.key } else null
     val download = when {
         waiting == null -> null

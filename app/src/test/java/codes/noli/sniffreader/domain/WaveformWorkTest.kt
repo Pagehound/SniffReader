@@ -74,7 +74,9 @@ class WaveformWorkTest {
         assertEquals(listOf("now", "4 books couldn’t be read", "f2"), groups.map { it.title })
         assertEquals(WaveformWork.ALL, groups[1].retry)
         assertEquals("Pagehound needs their audio to draw a waveform. Check that the files are available. It will queue another try after a day.", groups[1].lines.single())
-        assertEquals("f2", groups[2].retry)
+        // It keeps its place among the jobs, and one button covers them all.
+        assertEquals(listOf("Pagehound\nPaused", "Waveform · Needs attention"), groups[2].lines.take(2))
+        assertNull(groups[2].retry)
         val three = s.copy(failed = s.failed - "f4", retrying = emptyList())
         assertEquals(listOf("now", "f1", "f2", "f3"), WaveformWork.arrange(emptyList(), three, books + many, 0).map { it.title })
     }

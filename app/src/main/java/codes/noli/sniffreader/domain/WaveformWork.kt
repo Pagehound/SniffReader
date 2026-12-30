@@ -27,13 +27,16 @@ interface WaveformNews {
     val status: StateFlow<WaveformStatus?>
     /** Held by a screen for as long as it's in front. [recording]: the one it's waiting for. What's known stays when it lets go. */
     suspend fun watch(recording: String? = null)
-    /** Null: all of them. False if the request didn't arrive. */
+    /** Null: all of them. False if there was no answer, though the request may have arrived. */
     suspend fun retry(recording: String? = null): Boolean
+    /** Until the server has said how things are from now on. */
+    suspend fun refreshed()
 
     object None : WaveformNews {
         override val status = MutableStateFlow<WaveformStatus?>(null)
         override suspend fun watch(recording: String?) { awaitCancellation() }
         override suspend fun retry(recording: String?) = false
+        override suspend fun refreshed() {}
     }
 }
 
@@ -122,9 +125,11 @@ object WaveformWork {
 
         val known = books.associateBy { it.recording }
         val byBook = books.associateBy { it.bookId }
-        fun retry(b: WaveformBook) = b.recording.takeIf { state(status, it, b.measured) == WaveformState.FAILED }
         val many = status.failed.size > LISTED
-        fun listed(ids: Collection<String>) = ids.mapNotNull(known::get).filter { !it.measured }
+        // One button covers them all when they share an entry.
+        fun retry(b: WaveformBook) = b.recording.takeIf { !many && state(status, it, b.measured) == WaveformState.FAILED }
+        fun listed(ids: Collection<String>) = ids.mapNotNull(known::get)
+            .filter { state(status, it.recording, it.measured) !in setOf(WaveformState.READY, WaveformState.UNAVAILABLE) }
         val current = listed(listOfNotNull(status.current))
         val failed = if (many) emptyList() else listed(status.failed.keys)
         val retrying = if (status.retrying.size > LISTED) emptyList() else listed(status.retrying)

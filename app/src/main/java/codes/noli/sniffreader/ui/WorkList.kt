@@ -16,25 +16,34 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import codes.noli.sniffreader.domain.WaveformSummary
 import codes.noli.sniffreader.domain.WaveformWork
 import codes.noli.sniffreader.domain.BookJob
 import codes.noli.sniffreader.domain.WorkGroup
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 /** What's being done for her books, each of them once. For the Activity sheet. */
 @Composable
 internal fun WorkList(tasks: List<ShelfTask>) {
     val ui = LocalShelfUi.current
-    if (ui.recordings.isNotEmpty()) WatchWaveforms()
-    val status by ui.news.status.collectAsStateWithLifecycle()
-    // The time is the one it was heard at, so the words stand still until there's something new.
+    if (!ui.resolved || ui.recordings.isNotEmpty()) WatchWaveforms()
+    val news = ui.news
+    // The seconds that are left change with every answer. Only the words made of them are drawn.
+    val summary by remember(news) { news.status.map { it?.let(WaveformWork::summary) }.distinctUntilChanged() }
+        .collectAsStateWithLifecycle(news.status.value?.let(WaveformWork::summary))
+    val status by remember(news) { news.status.map { it?.copy(secondsLeft = null) }.distinctUntilChanged() }
+        .collectAsStateWithLifecycle(news.status.value?.copy(secondsLeft = null))
     val heard = remember(status) { System.currentTimeMillis() }
-    val summary = status?.let(WaveformWork::summary)
-    if (summary != null) Summary(summary)
+    summary?.let { Summary(it) }
     var sending by remember { mutableStateOf<String?>(null) }
     var failed by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
@@ -48,7 +57,9 @@ internal fun WorkList(tasks: List<ShelfTask>) {
                 sending = retry
                 failed = null
                 scope.launch {
-                    if (!ui.news.retry(retry)) failed = retry
+                    if (!news.retry(retry)) failed = retry
+                    // It may have arrived all the same. Not again before the server has said so.
+                    news.refreshed()
                     sending = null
                 }
             }
@@ -57,7 +68,7 @@ internal fun WorkList(tasks: List<ShelfTask>) {
 }
 
 @Composable
-private fun Summary(s: WaveformSummary) = Column(Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 10.dp)) {
+private fun Summary(s: WaveformSummary) = Column(Modifier.withTheNext().fillMaxWidth().padding(top = 16.dp, bottom = 10.dp)) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Label("Audiobook waveforms", Type.strong, Modifier.weight(1f))
         Label(s.count, Type.quiet, Modifier.padding(start = 12.dp), lines = 1)
@@ -66,9 +77,10 @@ private fun Summary(s: WaveformSummary) = Column(Modifier.fillMaxWidth().padding
     if (s.rest != null) Label(s.rest, Type.quiet)
 }
 
+/** Two rows for a [PagedColumn], so a long text can't push its button off the page. */
 @Composable
-private fun Group(group: WorkGroup, open: (() -> Unit)?, retry: String?, ready: Boolean, failed: Boolean, onRetry: () -> Unit) = Column(Modifier.fillMaxWidth()) {
-    Row(Modifier.fillMaxWidth().heightIn(min = Dim.touch)
+private fun Group(group: WorkGroup, open: (() -> Unit)?, retry: String?, ready: Boolean, failed: Boolean, onRetry: () -> Unit) {
+    Row((if (retry != null) Modifier.withTheNext() else Modifier).fillMaxWidth().heightIn(min = Dim.touch)
         .then(if (open != null) Modifier.clickable(role = Role.Button, onClick = open) else Modifier)
         .padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
@@ -77,6 +89,8 @@ private fun Group(group: WorkGroup, open: (() -> Unit)?, retry: String?, ready: 
         }
         if (open != null) GlyphMark(Glyph.FORWARD, 26.dp)
     }
-    if (failed) Label("Couldn’t reach Pagehound. Try again.", Type.strong, Modifier.padding(bottom = 8.dp))
-    if (retry != null) SrButton(retry, onRetry, Modifier.padding(bottom = 12.dp), enabled = ready)
+    if (retry != null) Column(Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
+        if (failed) Label("Couldn’t reach Pagehound. Try again.", Type.strong, Modifier.padding(bottom = 8.dp).semantics { liveRegion = LiveRegionMode.Polite })
+        SrButton(retry, onRetry, Modifier.semantics { if (group.bookId != null) contentDescription = "$retry, ${group.title}" }, enabled = ready)
+    }
 }

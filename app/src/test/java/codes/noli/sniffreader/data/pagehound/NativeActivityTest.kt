@@ -240,6 +240,43 @@ class NativeActivityTest {
         screen.cancelAndJoin()
     }
 
+    @Test fun `a sync goes on after the screen that needed it is gone`() = runBlocking {
+        val go = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val finished = AtomicInteger()
+        sync = { go.await(); finished.incrementAndGet(); SyncResult.OK }
+        reply = { ok(3, 3, 0) }
+        val screen = hold("b")
+        until("sync") { syncs.get() == 1 }
+        screen.cancelAndJoin()
+        go.complete(Unit)
+        until("finished") { finished.get() == 1 }
+    }
+
+    @Test fun `one that is too long is asked about once until it is replaced`() = runBlocking {
+        reply = { MockResponse(200, body = """{"waveforms":{"ready":1,"total":2,"waiting":1,"failed":[],"retrying":[],"unavailable":["b"]}}""") }
+        val screen = hold("b")
+        until("known") { activity.status.value != null }
+        quiet(asked)
+        reply = { ok(1, 3, 2, "b") }
+        shelf("a" to true, "b" to false, "c" to false, version = 'e')
+        until("shorter") { activity.status.value?.current == "b" }
+        screen.cancelAndJoin()
+    }
+
+    @Test fun `a request that began earlier is no answer`() = runBlocking {
+        val go = java.util.concurrent.CountDownLatch(1)
+        reply = { go.await(10, java.util.concurrent.TimeUnit.SECONDS); ok(1, 3, 2, "b") }
+        val screen = hold()
+        until("on its way") { asked.get() == 1 }
+        val fresh = scope.launch { activity.refreshed() }
+        delay(4 * tick)
+        assertTrue(fresh.isActive)
+        go.countDown()
+        fresh.join()
+        assertTrue(asked.get() >= 2)
+        screen.cancelAndJoin()
+    }
+
     @Test fun `trying again names one book or none and says if it did not arrive`() = runBlocking {
         reply = { ok(1, 3, 0) }
         val screen = hold()

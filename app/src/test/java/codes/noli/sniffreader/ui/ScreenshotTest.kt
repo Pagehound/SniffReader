@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.isDisplayed
 import codes.noli.sniffreader.domain.Places
@@ -131,16 +132,15 @@ abstract class Screens(private val folder: String, private val textSize: Float) 
         news = object : WaveformNews by WaveformNews.None { override val status = MutableStateFlow<WaveformStatus?>(status) },
         canRetryWaveforms = true, onBook = {}, onActivity = {},
     )
-    private fun activity(name: String, status: WaveformStatus) {
-        shot(name) {
-            val jobs = listOf(ShelfTask("Slack Water", "Pagehound\nMatching narration (42%)", heard("Slack Water").bookId) {})
-            CompositionLocalProvider(LocalShelfUi provides ShelfUi(tasks = jobs, lastSync = "Dec 30, 2026, 9:41 AM")
-                .drawing(status, listOf("The Drowned Bell", "Harbour Songs", "Slack Water", "Salt and Iron Weather"))) {
-                HomeScreen(library(b = heard), Settings(), HomeTab.HOME, Shelf.ALL, Where.ANYWHERE, HomeActions(), now,
-                    panelState = mutableStateOf(HomePanel.ACTIVITY))
-            }
+    @Composable private fun ActivitySheet(status: WaveformStatus) {
+        val jobs = listOf(ShelfTask("Slack Water", "Pagehound\nMatching narration (42%)", heard("Slack Water").bookId) {})
+        CompositionLocalProvider(LocalShelfUi provides ShelfUi(tasks = jobs, lastSync = "Dec 30, 2026, 9:41 AM")
+            .drawing(status, listOf("The Drowned Bell", "Harbour Songs", "Slack Water", "Salt and Iron Weather"))) {
+            HomeScreen(library(b = heard), Settings(), HomeTab.HOME, Shelf.ALL, Where.ANYWHERE, HomeActions(), now,
+                panelState = remember { mutableStateOf(HomePanel.ACTIVITY) })
         }
     }
+    private fun activity(name: String, status: WaveformStatus) = shot(name) { ActivitySheet(status) }
     private val later get() = System.currentTimeMillis() + 24 * 3_600_000L + 60_000
     @Test fun activityWaveforms() {
         activity("activity-waveforms", WaveformStatus(13, 47, 33, "r0", 1140, failed = mapOf("r1" to later)))
@@ -149,12 +149,25 @@ abstract class Screens(private val folder: String, private val textSize: Float) 
     }
     @Test fun activityManyFailures() = activity("activity-waveforms-failed", WaveformStatus(1, 6, 1, "r0", 50, failed = (4..7).associate { "r$it" to later }))
 
-    private fun noted(name: String, status: WaveformStatus) {
+    /** Every retry can still be reached, on a page of its own if it has to be. */
+    @Test fun activityWaveformsLargest() {
+        largest("activity-waveforms-largest", "Sync now") { ActivitySheet(WaveformStatus(13, 47, 33, "r0", 1140, failed = mapOf("r1" to later))) }
+        findPage("Try again")
+        val button = rule.onNodeWithText("Try again").assertIsDisplayed().fetchSemanticsNode()
+        org.junit.Assert.assertTrue(button.boundsInRoot.height >= button.size.height - 1)
+    }
+
+    @Composable private fun NotedPlayer(status: WaveformStatus) {
         val b = heard("Slack Water")
         val ui = ShelfUi(edition = { EditionUi(ready = false, places = Places.TOGETHER) }).drawing(status, listOf("Slack Water"))
             .let { it.copy(recordings = mapOf(b.audio!!.itemId to it.recordings.values.single())) }
-        val content = @Composable { CompositionLocalProvider(LocalShelfUi provides ui) { ListenScreen(b, b.audio!!, playing(b.title), ListeningSettings(), AudioActions(), {}) } }
-        shot(name, content = content)
+        CompositionLocalProvider(LocalShelfUi provides ui) { ListenScreen(b, b.audio!!, playing(b.title), ListeningSettings(), AudioActions(), {}) }
+    }
+    private fun noted(name: String, status: WaveformStatus) = shot(name) { NotedPlayer(status) }
+    @Test fun playerWaitingForTheHoursLargest() {
+        largest("pagehound-player-hours-largest", "See progress") { NotedPlayer(WaveformStatus(3, 6, 3, resting = true)) }
+        rule.onNodeWithContentDescription("Pause").assertIsDisplayed()
+        rule.onNodeWithContentDescription("Sleep timer").assertIsDisplayed()
     }
     @Test fun playerWithoutAWaveform() = noted("pagehound-player-drawing", WaveformStatus(3, 6, 3, "r0"))
     /** The longest of the reasons. */

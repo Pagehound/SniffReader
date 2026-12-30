@@ -4,8 +4,11 @@ import codes.noli.sniffreader.data.SyncResult
 import codes.noli.sniffreader.data.local.SniffDb
 import codes.noli.sniffreader.domain.WaveformNews
 import codes.noli.sniffreader.domain.WaveformStatus
+import codes.noli.sniffreader.log.SrLog
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
@@ -16,6 +19,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
@@ -38,7 +42,7 @@ import java.io.IOException
 class NativeActivity(
     private val db: SniffDb,
     private val client: PagehoundClient,
-    scope: CoroutineScope,
+    private val scope: CoroutineScope,
     private val online: Flow<Boolean>,
     private val lastSync: suspend () -> Long?,
     private val sync: suspend (binding: String) -> SyncResult,
@@ -75,6 +79,9 @@ class NativeActivity(
     override val status: StateFlow<WaveformStatus?> = state
     private val holders = MutableStateFlow(emptySet<Holder>())
     private val asked = Channel<Unit>(Channel.CONFLATED)
+    /** Requests are numbered. The last one that began, and the last one that was answered. */
+    private val began = MutableStateFlow(0)
+    private val answered = MutableStateFlow(0)
 
     init {
         scope.launch(Dispatchers.IO) {
@@ -83,7 +90,15 @@ class NativeActivity(
                 if (login.key == null || login.key != last) state.value = null
                 last = login.key
                 val s = login.session?.takeIf { login.key != null } ?: return@collectLatest
-                holders.map { it.isNotEmpty() }.distinctUntilChanged().collectLatest { if (it) run(s) }
+                holders.map { it.isNotEmpty() }.distinctUntilChanged().collectLatest { held ->
+                    try {
+                        if (held) run(s)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        SrLog.w("pagehound", "waveform progress stopped until the next screen", e)
+                    }
+                }
             }
         }
     }
@@ -102,14 +117,19 @@ class NativeActivity(
                 put("area", "activity")
                 put("action", "retry-waveforms")
                 if (!recording.isNullOrEmpty()) put("values", buildJsonObject { put("item", recording) })
-            })
-            true
+            }).bool("changed")
         } catch (_: IOException) {
             false
         } finally {
             // The answer may have been lost on the way back.
             asked.trySend(Unit)
         }
+    }
+
+    override suspend fun refreshed() {
+        val last = began.value
+        asked.trySend(Unit)
+        answered.first { it > last }
     }
 
     private suspend fun run(s: PagehoundSession) = coroutineScope {
@@ -132,6 +152,9 @@ class NativeActivity(
         var pause = tick
         while (true) {
             asked.tryReceive()
+            val number = began.value + 1
+            began.value = number
+            val before = shelf.value?.recordings
             val next = try {
                 status(client.request(s, "/v1/activity"))
             } catch (e: IOException) {
@@ -145,13 +168,17 @@ class NativeActivity(
             }
             pause = tick
             state.value = next
+            answered.value = number
             answers.value++
             when {
                 next == null -> asked.receive()
-                next.settled -> {
-                    val before = shelf.value?.recordings
+                // For one that's too long there's nothing to wait for, unless it's replaced.
+                next.settled || holders.value.all { it.recording in next.unavailable } -> {
                     coroutineScope {
-                        val changed = launch { shelf.first { it != null && before != null && it.recordings != before } }
+                        val changed = launch {
+                            val known = before ?: shelf.filterNotNull().first().recordings
+                            shelf.first { it != null && it.recordings != known }
+                        }
                         select { asked.onReceive {}; changed.onJoin {} }
                         changed.cancel()
                     }
@@ -186,7 +213,8 @@ class NativeActivity(
                 withTimeoutOrNull(wait.coerceAtMost(minute)) { behind.first { it != b } }
                 continue
             }
-            when (sync(s.binding)) {
+            // The waveform it brings may close the last screen that waited. The sync still has to finish.
+            when (scope.async { sync(s.binding) }.await()) {
                 SyncResult.OK -> { done = b.same; pause = tick }
                 SyncResult.SIGN_IN_AGAIN, SyncResult.SIGNED_OUT -> return
                 else -> { delay(pause); pause = (pause * 2).coerceAtMost(minute) }

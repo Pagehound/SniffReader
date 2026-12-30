@@ -86,11 +86,7 @@ internal fun WatchWaveforms(recording: String? = null) {
 /** For a player with an even line: its waveform comes in as soon as there is one. */
 @Composable
 internal fun AwaitWaveform(itemId: String) {
-    val news = LocalShelfUi.current.news
-    val book = rememberRecording(itemId)?.takeIf { !it.measured } ?: return
-    val never by remember(news, book.recording) { news.status.map { book.recording in it?.unavailable.orEmpty() }.distinctUntilChanged() }
-        .collectAsState(book.recording in news.status.value?.unavailable.orEmpty())
-    if (!never) WatchWaveforms(book.recording)
+    rememberRecording(itemId)?.takeIf { !it.measured }?.let { WatchWaveforms(it.recording) }
 }
 
 /** Why there's an even line, and where to see more. Nothing on a server that doesn't say. */
@@ -105,7 +101,7 @@ internal fun WaveformNote(itemId: String) {
     if (text == null) return
     val open = ui.onActivity.takeIf { more }
     Row(Modifier.fillMaxWidth().heightIn(min = Dim.touch)
-        .then(if (open != null) Modifier.clickable(role = Role.Button, onClickLabel = "See progress", onClick = open) else Modifier),
+        .then(if (open != null) Modifier.clickable(role = Role.Button, onClick = open) else Modifier),
         verticalAlignment = Alignment.CenterVertically) {
         Label(text, Type.quiet, Modifier.weight(1f))
         if (open != null) Label("See progress", Type.strong, Modifier.padding(start = 12.dp), lines = 1)
