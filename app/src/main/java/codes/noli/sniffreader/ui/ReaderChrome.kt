@@ -83,14 +83,19 @@ data class ReaderMenuActions(
 )
 
 @Composable
+internal fun LibraryButton(onLibrary: () -> Unit) {
+    Row(Modifier.height(Dim.touch).clickable(role = Role.Button, onClick = onLibrary).padding(end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(44.dp, Dim.touch), Alignment.Center) { GlyphMark(Glyph.LIBRARY, 30.dp) }
+        Label("Library", Type.strong)
+    }
+}
+
+@Composable
 fun ReaderTopBar(title: String, actions: ReaderMenuActions, bookId: Long? = null, onBookmarks: (MarkCapture?) -> Unit = {}) {
     val ui = LocalShelfUi.current
     Column(Modifier.sheet()) {
         Row(Modifier.fillMaxWidth().height(80.dp).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Row(Modifier.height(Dim.touch).clickable(role = Role.Button, onClick = actions.onLibrary).padding(end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(44.dp, Dim.touch), Alignment.Center) { GlyphMark(Glyph.BACK, 30.dp) }
-                Label("Library", Type.strong)
-            }
+            LibraryButton(actions.onLibrary)
             Label(title, Type.tile, Modifier.weight(1f).padding(horizontal = 12.dp), lines = 1, align = TextAlign.Center)
             Box(Modifier.size(80.dp, Dim.touch).clickable(role = Role.Button, onClickLabel = "Change the text", onClick = actions.onText), Alignment.Center) { Label("Aa", Type.book) }
             if (bookId != null) GlyphButton(Glyph.BOOKMARK, "Bookmarks", { onBookmarks(ui.capture(bookId, false)) })

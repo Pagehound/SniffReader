@@ -281,7 +281,7 @@ internal class VoiceSample(p: Playing, speed: Float, now: Long = android.os.Syst
 
 /** At the bottom of every page of the library. */
 @Composable
-fun VoiceStrip(playing: Playing, speed: Float, onToggle: () -> Unit, onOpen: () -> Unit) {
+fun VoiceStrip(playing: Playing, speed: Float, onToggle: () -> Unit, onClose: (() -> Unit)? = null, onOpen: () -> Unit) {
     val v = rememberVoice(playing, speed)
     Column(Modifier.background(Ink.White)) {
         Edge()
@@ -292,7 +292,8 @@ fun VoiceStrip(playing: Playing, speed: Float, onToggle: () -> Unit, onOpen: () 
                 Waveform(v.progress, Modifier.padding(top = 4.dp).height(22.dp))
             }
             Label(v.left, Type.strong, Modifier.padding(end = 12.dp), lines = 1)
-            GlyphMark(Glyph.UP, 26.dp)
+            if (!v.on && onClose != null) GlyphButton(Glyph.CLOSE, "Close player", onClose)
+            else GlyphMark(Glyph.UP, 26.dp)
         }
     }
 }
@@ -351,11 +352,7 @@ fun ListenScreen(
         BehindSheet(over != Over.NOTHING) {
             Column(Modifier.fillMaxSize()) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Row(Modifier.height(Dim.touch).clickable(role = Role.Button, onClick = onLibrary)
-                        .padding(end = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                        GlyphMark(Glyph.BACK, 30.dp)
-                        Label("Library", Type.strong)
-                    }
+                    LibraryButton(onLibrary)
                     Spacer(Modifier.weight(1f))
                     GlyphButton(Glyph.BOOKMARK, "Bookmarks", {
                         capture = ui.capture(book.bookId, true)

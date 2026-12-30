@@ -100,7 +100,7 @@ internal val CELL = 228.dp
 
 enum class HomeTab(val title: String) { HOME("Home"), BOOKS("Books"), SERIES("Series"), AUTHORS("Authors"), GENRES("Genres"), COLLECTIONS("Collections") }
 
-private enum class Panel { CLOSED, FILTER, ACTIVITY, NEW }
+enum class HomePanel { CLOSED, FILTER, ACTIVITY, NEW }
 
 @Composable
 fun HomeScreen(
@@ -111,10 +111,11 @@ fun HomeScreen(
     sourceState: MutableState<String?> = rememberSaveable { mutableStateOf(null) },
     branchState: MutableState<String?> = rememberSaveable { mutableStateOf(null) },
     formatState: MutableState<BookFormat> = rememberSaveable { mutableStateOf(BookFormat.ALL) },
+    panelState: MutableState<HomePanel> = rememberSaveable { mutableStateOf(HomePanel.CLOSED) },
 ) = CompositionLocalProvider(LocalAudioOnly provides library.audioOnly) {
     val ui = LocalShelfUi.current
     val scope = if (tab == HomeTab.HOME) LibraryScope.ALL else ui.scope
-    var panel by rememberSaveable { mutableStateOf(Panel.CLOSED) }
+    var panel by panelState
     var source by sourceState
     var branch by branchState
     val currentBranch = branch.takeUnless { tab == HomeTab.HOME }
@@ -122,7 +123,7 @@ fun HomeScreen(
         library.scoped(ui.copy(scope = scope), currentBranch)
     }
     val books = scoped.books.orEmpty()
-    val closed = { panel = Panel.CLOSED }
+    val closed = { panel = HomePanel.CLOSED }
     fun browse(to: HomeTab) { closed(); actions.onTab(to) }
     val downloading = download?.let { d ->
         val book = books.firstOrNull { it.audio?.itemId == d.itemId && it.audio.onItsWay }
@@ -146,7 +147,7 @@ fun HomeScreen(
     val filtered = ui.scope != LibraryScope.ALL || source != null || branch != null ||
         place != Where.ANYWHERE || formatState.value != BookFormat.ALL || shelf != Shelf.ALL
     val state = rememberSaveableStateHolder()
-    if (panel == Panel.NEW) {
+    if (panel == HomePanel.NEW) {
         BackHandler(onBack = closed)
         NameScreen("New collection", "Create", "", library.collections.map { it.name }, closed, tidy = BookCollection::tidy) {
             closed()
@@ -155,10 +156,10 @@ fun HomeScreen(
         return@CompositionLocalProvider
     }
     Box(Modifier.fillMaxSize()) {
-        BehindSheet(panel != Panel.CLOSED) {
+        BehindSheet(panel != HomePanel.CLOSED) {
             Column(Modifier.fillMaxSize()) {
-                Masthead({ panel = Panel.ACTIVITY }, actions, filtered,
-                    if (tab == HomeTab.HOME) null else ({ panel = Panel.FILTER }))
+                Masthead({ panel = HomePanel.ACTIVITY }, actions, filtered,
+                    if (tab == HomeTab.HOME) null else ({ panel = HomePanel.FILTER }))
                 if (books.isNotEmpty()) {
                     val task = when {
                         line !is SyncLine.UpToDate -> ShelfTask(sync, open = recover)
@@ -170,7 +171,7 @@ fun HomeScreen(
                         else -> null
                     }
                     if (task != null) Row(Modifier.fillMaxWidth().padding(horizontal = Dim.margin)
-                        .heightIn(min = Dim.touch).clickable(role = Role.Button, onClick = task.open ?: { panel = Panel.ACTIVITY }),
+                        .heightIn(min = Dim.touch).clickable(role = Role.Button, onClick = task.open ?: { panel = HomePanel.ACTIVITY }),
                         verticalAlignment = Alignment.CenterVertically) {
                         TaskIcon(reconnect)
                         Label(listOfNotNull(task.title, task.detail).joinToString(" · "), Type.strong, Modifier.weight(1f), lines = 2)
@@ -182,7 +183,7 @@ fun HomeScreen(
                         when {
                             library.books == null -> Label("Getting your library", Type.quiet, Modifier.padding(horizontal = Dim.margin))
                             tab == HomeTab.COLLECTIONS -> Column {
-                                SectionBar("Collections", if (ui.onNewCollection != null) "New collection" else null, Glyph.PLUS) { panel = Panel.NEW }
+                                SectionBar("Collections", if (ui.onNewCollection != null) "New collection" else null, Glyph.PLUS) { panel = HomePanel.NEW }
                                 ActiveLibraryScope()
                                 if (scoped.collections.isEmpty()) Label("No collections yet", Type.quiet, Modifier.padding(horizontal = Dim.margin))
                                 else FanGrid(scoped.filteredCollections(ui, source, place, shelf, formatState.value),
@@ -210,7 +211,7 @@ fun HomeScreen(
                                 when {
                                     libraryBooks.isEmpty() || tab == HomeTab.SERIES && series.isEmpty() || tab == HomeTab.GENRES && genres.isEmpty() ||
                                         tab == HomeTab.AUTHORS && authors.isEmpty() -> Box(Modifier.padding(horizontal = Dim.margin)) {
-                                        TaskRow(ShelfTask("No matches", "Change filters") { panel = Panel.FILTER })
+                                        TaskRow(ShelfTask("No matches", "Change filters") { panel = HomePanel.FILTER })
                                     }
                                     tab == HomeTab.SERIES -> SeriesGrid(series, actions.onSeries)
                                     tab == HomeTab.AUTHORS -> AuthorGrid(authors, actions.onAuthor)
@@ -227,8 +228,8 @@ fun HomeScreen(
             }
         }
         when (panel) {
-            Panel.CLOSED, Panel.NEW -> Unit
-            Panel.ACTIVITY -> PageSheet("Activity", closed) {
+            HomePanel.CLOSED, HomePanel.NEW -> Unit
+            HomePanel.ACTIVITY -> PageSheet("Activity", closed) {
                 TaskRow(
                     ShelfTask(sync, ui.lastSync, if (line == SyncLine.SignInAgain || line == SyncLine.ChooseFolder) recover else null),
                     glyph = reconnect,
@@ -243,7 +244,7 @@ fun HomeScreen(
                 ui.privateUsage?.let { Label(it, Type.quiet, Modifier.padding(vertical = 12.dp)) }
                 activity.forEach { TaskRow(it) }
             }
-            Panel.FILTER -> LibraryFilters(library, formatState, shelf, actions.onShelf,
+            HomePanel.FILTER -> LibraryFilters(library, formatState, shelf, actions.onShelf,
                 scope = true, sourceState = sourceState, branchState = branchState,
                 place = place, onPlace = actions.onPlace, sort = settings.bookSort.takeIf { tab == HomeTab.BOOKS },
                 onSort = actions.onSort, close = closed)

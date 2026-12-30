@@ -319,6 +319,13 @@ class ReaderActivity : FragmentActivity(), PageView {
     /** The clear waits for the new page, instead of cleaning the old one first. */
     private fun jump(to: Locator?) { if (to != null && reading?.jump(to) == true) { vm.moved(); vm.voice.sheJumped(); vm.overlay.value = Overlay.NONE; newChapter = true } }
 
+    // The next book in a series can open without a result launcher.
+    private fun library() {
+        vm.endAlong()
+        startActivity(MainActivity.library(this))
+        finish()
+    }
+
     /** The voice has a page of its own, with the library behind it. */
     private fun player(id: Long = vm.bookId) {
         vm.endAlong()
@@ -410,7 +417,7 @@ class ReaderActivity : FragmentActivity(), PageView {
                 val r = reading
                 val session = vm.session.collectAsState().value
                 when {
-                    broken != null -> ReaderProblem(title, broken, { vm.downloadAgain(); finish() }, ::finish)
+                    broken != null -> ReaderProblem(title, broken, { vm.downloadAgain(); finish() }, ::library)
                     r == null || session == null -> Opening(title)
                     else -> OverPage(title, r, session)
                 }
@@ -455,7 +462,7 @@ class ReaderActivity : FragmentActivity(), PageView {
         if (ended != null) { Finished(title, ended); return }
         BackHandler(enabled = overlay != Overlay.NONE && overlay != Overlay.GUIDE && overlay != Overlay.MARKS) { close() }
         when (stage) {
-            Reading.Stage.LOST -> { ReaderProblem(title, null, {}, ::finish); return }
+            Reading.Stage.LOST -> { ReaderProblem(title, null, {}, ::library); return }
             Reading.Stage.FINISHED -> { Finished(title); return }
             // The page view may be showing the wrong page for a moment. She doesn't need to see that.
             Reading.Stage.LANDING -> if (overlay != Overlay.GUIDE) { Opening(title); return }
@@ -503,7 +510,7 @@ class ReaderActivity : FragmentActivity(), PageView {
                         pages.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
                         onDispose { pages.importantForAccessibility = previous }
                     }
-                    val actions = ReaderMenuActions(::finish, { vm.overlay.value = Overlay.TEXT }, { vm.overlay.value = Overlay.CONTENTS; vm.eink.changed(drawn = 120) },
+                    val actions = ReaderMenuActions(::library, { vm.overlay.value = Overlay.TEXT }, { vm.overlay.value = Overlay.CONTENTS; vm.eink.changed(drawn = 120) },
                         { by -> page?.let { p -> jump(file.beside(entry, p.chapter, by)) } }, ::listen,
                         onRead = {
                             vm.endAlong()
@@ -520,7 +527,7 @@ class ReaderActivity : FragmentActivity(), PageView {
                     ReaderMenu(title, vm.bookId, actions, overlay, { vm.overlay.value = it }) {
                         val other = vm.player.collectAsState().value?.takeIf { it.bookId != vm.bookId && it.on && !it.ended }
                         if (other != null) VoiceStrip(other, settings.listening.speed,
-                            { vm.pause(other.itemId) }, { player(other.bookId) })
+                            { vm.pause(other.itemId) }) { player(other.bookId) }
                         TapToClose(Modifier.weight(1f))
                         ReaderBottomBar(place, page?.let { file.beside(entry, it.chapter, -1) } != null, page?.let { file.beside(entry, it.chapter, 1) } != null, actions,
                             if (audio == null) null else if (together) ReadingMode.ALONG else ReadingMode.READ,
@@ -590,7 +597,7 @@ class ReaderActivity : FragmentActivity(), PageView {
                     else -> vm.getBook(it.bookId)
                 }
             } },
-            onLibrary = { leave(::finish) },
+            onLibrary = { leave(::library) },
             ebookOnly = recording?.local == true,
             onRemove = if (folder || LocalShelfUi.current.edition(vm.bookId).ebookSource == "Previous library") null
                 else ({ leave { vm.removeFromDevice(); finish() } }),

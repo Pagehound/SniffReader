@@ -108,6 +108,8 @@ data class AudioState(val playing: Playing? = null, val account: AbsSession? = n
     val onFinishHandled: () -> Unit = {},
     val openAlong: Long? = null,
     val onAlongOpened: () -> Unit = {},
+    val openLibrary: Boolean = false,
+    val onLibraryOpened: () -> Unit = {},
 )
 
 /** Decides which screen shows. Home is always at the bottom; Back goes up one. */
@@ -159,7 +161,23 @@ fun MainScreen(state: MainState, signIn: SignInState, version: String, refreshAv
     val format = rememberSaveable(session.account.key, ph?.binding) { mutableStateOf(BookFormat.ALL) }
     var refining by rememberSaveable(open) { mutableStateOf(false) }
     val back = { open = open.dropLast(1) }
-    BackHandler(enabled = open.isNotEmpty()) { if (open.last().startsWith("listen ") && audio.playing?.on != true) actions.audio.onClose(); back() }
+    val homePanel = rememberSaveable(session.account.key, ph?.binding) { mutableStateOf(HomePanel.CLOSED) }
+    fun library() {
+        homePanel.value = HomePanel.CLOSED
+        refining = false
+        open = emptyList()
+        tab = HomeTab.BOOKS
+    }
+    LaunchedEffect(audio.openLibrary) {
+        if (audio.openLibrary) {
+            library()
+            audio.onLibraryOpened()
+        }
+    }
+    BackHandler(enabled = open.isNotEmpty()) {
+        if (open.last() == "listen ${audio.playing?.bookId}" && audio.playing?.ended == true) actions.audio.onClose()
+        back()
+    }
     // From a book in a series back to that series, not one page deeper each time.
     fun go(page: String) { open = if (page in open) open.take(open.indexOf(page) + 1) else open + page }
     fun read(book: LibraryBook, step: BookStep, fromPlayer: Boolean = false) {
@@ -273,8 +291,6 @@ fun MainScreen(state: MainState, signIn: SignInState, version: String, refreshAv
         all.firstOrNull { it.hasText && it.audio?.itemId == item }?.let { go(if (item.startsWith("ph:")) "book ${it.bookId}" else "audio ${it.bookId}") }
         audio.onAnalysisOpened()
     }
-    /** From the player's page. Paused there, it's over: the book is where she left it. */
-    fun leaveVoice() { if (audio.playing?.on != true) actions.audio.onClose(); back() }
     LaunchedEffect(audio.playing?.bookId, audio.playing?.ended) {
         audio.playing?.takeIf { it.ended }?.let { toVoice(it.bookId) }
     }
@@ -324,7 +340,7 @@ fun MainScreen(state: MainState, signIn: SignInState, version: String, refreshAv
     }
     @Composable fun playerStrip() {
         if (strip != null) VoiceStrip(strip, state.settings.listening.speed,
-            { if (!strip.on && strip.question != null) toVoice(strip.bookId) else actions.audio.onToggle() }) { toVoice(strip.bookId) }
+            { if (!strip.on && strip.question != null) toVoice(strip.bookId) else actions.audio.onToggle() }, actions.audio.onClose) { toVoice(strip.bookId) }
     }
     AlongHost(ui, { id -> books.firstOrNull { it.bookId == id } }, top) {
     Column(Modifier.fillMaxSize()) { Box(Modifier.weight(1f)) {
@@ -348,7 +364,7 @@ fun MainScreen(state: MainState, signIn: SignInState, version: String, refreshAv
                 onCollection = { go("collection ${it.id}") },
                 onSearch = { typed.clearText(); open = open + "search" },
                 onAudio = { go("audio $it") },
-            ), state.now, folder != null, state.online, running, active, if (strip != null) ({ playerStrip() }) else null, source, branch, format)
+            ), state.now, folder != null, state.online, running, active, if (strip != null) ({ playerStrip() }) else null, source, branch, format, homePanel)
             "listen" -> books.firstOrNull { it.bookId.toString() == which && it.audio != null }?.let { b ->
                 val playing = audio.playing?.takeIf { it.bookId == b.bookId }
                 if (playing?.ended == true) ReaderViewModel.afterBook(state.library.titleFor(b.bookId) ?: b, state.library.titles, state.online).let { after ->
@@ -360,7 +376,7 @@ fun MainScreen(state: MainState, signIn: SignInState, version: String, refreshAv
                     }
                     FinishedScreen(b.title, after.series, after.next, after.missing, FinishedActions(
                         onNext = { after.next?.let { n -> val next = books.first { it.bookId == n.bookId }; leave(); if (n.listen != null) pages.onListen(next) else pages.onStep(next, n.step) } },
-                        onLibrary = ::leave,
+                        onLibrary = { actions.audio.onClose(); library() },
                         onRemove = if (folder == null && b.removable && ui.edition(b.bookId).ebookSource != "Previous library")
                             ({ leave(); actions.onRemove(b.bookId) }) else null,
                         ebookOnly = b.audio?.local == true,
@@ -368,7 +384,7 @@ fun MainScreen(state: MainState, signIn: SignInState, version: String, refreshAv
                             "Back to your page" to { leave(); restore() }
                         } else hers?.let { "Back to your page" to { leave(); actions.audio.onPageBack(b.bookId) } },
                     ), bookId = b.bookId, listened = true)
-                } else ListenScreen(b, b.audio!!, playing, state.settings.listening, actions.audio, ::leaveVoice, actions.audio.onVolume(0), online = state.online, folder = audio.folder,
+                } else ListenScreen(b, b.audio!!, playing, state.settings.listening, actions.audio, ::library, actions.audio.onVolume(0), online = state.online, folder = audio.folder,
                     onRead = { read(b, b.step(state.online), fromPlayer = true) })
             }
             "audio" -> shown?.takeIf { it.audio != null }?.let { AudiobookScreen(it, it.audio!!, state.online, actions.audio, back, state.settings.listening.places, produceState<AudioNote?>(null, it) { value = audio.wayBack(it.bookId) }.value, analysis, download, audio.folder) }

@@ -440,7 +440,7 @@ class NavigationTest {
                 onPick = { text, audio -> calls += "folder $text $audio" },
                 onConnect = { a, u, p -> calls += "pagehound $a $u $p" },
                 audio = AudioActions(onListen = { calls += "listen $it" }, onChooseFolder = { calls += "audio folder" },
-                    onStopFolder = { calls += "forget audio" })
+                    onStopFolder = { calls += "forget audio" }, onClose = { calls += "close" }, onToggle = { calls += "toggle" })
             ), audio = heard.value)
         } }
         rule.waitForIdle()
@@ -615,6 +615,59 @@ class NavigationTest {
         heard.value = AudioState(playing = talking())
         rule.onNodeWithContentDescription("Play").assertDoesNotExist()
         gone("Dead Reckoning")
+    }
+
+    @Test fun libraryExitsPlayerWithoutChangingAudioAndBackKeepsPausedStrip() {
+        first(); connected()
+        state.value = state.value.copy(library = state.value.library.copy(books = withAudio()))
+        heard.value = AudioState(playing = talking().copy(on = true))
+        rule.waitForIdle()
+        openPlayerStrip()
+        tap("Library")
+        rule.onNode(hasText("Library") and isSelectable()).assertIsSelected()
+        rule.onNodeWithContentDescription("Pause").assertIsDisplayed()
+        rule.onNodeWithContentDescription("Close player").assertDoesNotExist()
+        openPlayerStrip()
+        heard.value = AudioState(playing = talking())
+        rule.waitForIdle()
+        back()
+        rule.onNodeWithContentDescription("Play").assertIsDisplayed()
+        openPlayerStrip()
+        tap("Library")
+        rule.onNodeWithContentDescription("Play").assertIsDisplayed()
+        assertEquals(emptyList<String>(), calls)
+        rule.onNodeWithContentDescription("Close player").performClick()
+        assertEquals(listOf("close"), calls)
+    }
+
+    @Test fun libraryReturnDismissesTheActivitySheet() {
+        first(); connected()
+        rule.onNodeWithContentDescription("Activity").performClick()
+        shows("Sync now")
+        heard.value = AudioState(openLibrary = true, onLibraryOpened = {
+            heard.value = heard.value.copy(openLibrary = false)
+        })
+        rule.waitForIdle()
+        gone("Sync now")
+        rule.onNode(hasText("Library") and isSelectable()).assertIsSelected()
+    }
+
+    @Test fun returningFromReaderGoesStraightToBooksEvenOverANestedSeries() {
+        first(); connected()
+        state.value = state.value.copy(library = state.value.library.copy(books = withAudio()))
+        browse("Series"); tap("The Letters"); tap("Slack Water")
+        val player = talking()
+        heard.value = AudioState(playing = player, openLibrary = true, onLibraryOpened = {
+            calls += "library"
+            heard.value = heard.value.copy(openLibrary = false)
+        })
+        rule.waitForIdle()
+        rule.onNode(hasText("Library") and isSelectable()).assertIsSelected()
+        rule.onNodeWithContentDescription("Play").assertIsDisplayed()
+        tap("Emma")
+        back()
+        rule.onNode(hasText("Library") and isSelectable()).assertIsSelected()
+        assertEquals(listOf("library"), calls)
     }
 
     @Test fun acknowledgedReaderFinishRetiresOnlyTheMatchingPlayerPage() {

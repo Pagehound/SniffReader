@@ -78,6 +78,7 @@ class MainActivity : ComponentActivity() {
     }
 
     /** The player's page was asked for: by the reader, or from outside while the voice is on. */
+    private var toLibrary by mutableStateOf(false)
     private var toListen by mutableStateOf<Long?>(null)
     private var toAnalysis by mutableStateOf<String?>(null)
     private var toAlong by mutableStateOf<Long?>(null)
@@ -92,6 +93,15 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun look(intent: Intent) {
+        if (intent.getBooleanExtra(LIBRARY, false)) {
+            intent.removeExtra(LIBRARY)
+            toListen = null
+            toAlong = null
+            toAnalysis = null
+            toLibrary = true
+            return
+        }
+        if (intent.hasExtra(ALONG) || intent.hasExtra(ANALYSIS) || intent.hasExtra(LISTEN)) toLibrary = false
         toAlong = intent.getLongExtra(ALONG, 0L).takeUnless { it == 0L }
         if (toAlong != null) {
             intent.removeExtra(ALONG)
@@ -158,6 +168,7 @@ class MainActivity : ComponentActivity() {
                             AudioState(vm.playing.collectAsStateWithLifecycle().value, vm.audioAccount.collectAsStateWithLifecycle().value, signIn,
                                 vm.asleep?.let { a -> { a.openSettings(this@MainActivity) } }, vm::room, vm::wayBack, toListen, { toListen = null }, vm::signInAgain, vm::cancelSignIn, vm::pageBefore,
                                 vm::analysis, running, toAnalysis, { toAnalysis = null }, vm.downloading, vm::savedAudio, vm.audioFolder.collectAsStateWithLifecycle().value, vm.audioFolderNote.collectAsStateWithLifecycle().value,
+                                openLibrary = toLibrary, onLibraryOpened = { toLibrary = false },
                                 finishedPlayer = finishedPlayer, onFinishHandled = { finishedPlayer = null },
                                 openAlong = toAlong, onAlongOpened = { toAlong = null }), (application as SniffReaderApp).container)
                         val books = state.library.books?.size?.takeIf { it > 0 && signIn.stage == SignInStage.IDLE }
@@ -213,6 +224,10 @@ class MainActivity : ComponentActivity() {
         fun alongSetup(context: Context, bookId: Long) = Intent(context, MainActivity::class.java)
             .putExtra(ALONG, bookId)
             .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_NO_ANIMATION)
+        fun library(context: Context) = Intent(context, MainActivity::class.java)
+            .putExtra(LIBRARY, true)
+            .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_NO_ANIMATION)
+        private const val LIBRARY = "library"
         private const val ALONG = "alongSetup"
         private const val ANALYSIS = "analysis"
         private const val LISTEN = "listen"

@@ -684,6 +684,12 @@ abstract class Screens(private val folder: String, private val textSize: Float) 
         rule.onNodeWithContentDescription("Pause").assertWidthIsAtLeast(56.dp).assertHeightIsAtLeast(56.dp)
     }
 
+    @Test fun voiceStripPaused() {
+        val session = codes.noli.sniffreader.data.account.Session.SignedIn(codes.noli.sniffreader.data.account.Account("https://books.example.com", "reader", "x", "d"), expired = false)
+        shot("audio-strip-paused") { MainScreen(MainState(session, library(b = heard), Settings(bookSort = BookSort.NEWEST), now), SignInState(), "1.1.0", true, MainActions(), audio = AudioState(playing(on = false))) }
+        rule.onNodeWithContentDescription("Close player").assertWidthIsAtLeast(56.dp).assertHeightIsAtLeast(56.dp)
+    }
+
     /** She only listens. */
     private val alone by lazy { heard.filter { !it.hasText } }
     @Test fun onlyHome() = home("only-home", library(b = alone).copy(audioOnly = true))
