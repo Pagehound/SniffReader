@@ -161,7 +161,10 @@ class PagehoundLibrary(
             if (dao.journal(binding) != null) return@withLock SyncResult.PARTLY
             try {
                 val a = account(s)
-                val active = client.negotiate(s)
+                val active = client.negotiate(s) ?: run {
+                    SrLog.i("pagehound", "Library upgrade requires sign-in (403)")
+                    return@withLock SyncResult.SIGN_IN_AGAIN
+                }
                 // Reauthorize queued actions before sending them, even after an offline audience change.
                 suspend fun reconcile(): PagehoundSession {
                     val snapshot = store.catalog(active)
@@ -180,6 +183,7 @@ class PagehoundLibrary(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: PagehoundError) {
+                SrLog.w("pagehound", "Library sync failed (${e.code})")
                 if (e.code == 401) SyncResult.SIGN_IN_AGAIN else SyncResult.FAILED
             } catch (_: IOException) {
                 SyncResult.OFFLINE

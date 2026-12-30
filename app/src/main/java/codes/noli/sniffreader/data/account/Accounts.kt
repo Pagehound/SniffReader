@@ -138,8 +138,9 @@ internal fun accountKey(server: String, username: String) = "${server.replaceFir
 
 sealed interface Session {
     data object SignedOut : Session
-    /** [expired]: the server stopped accepting the password. */
-    data class SignedIn(val account: Account, val expired: Boolean) : Session
+    /** Folder grants and Pagehound logins can expire independently. */
+    data class SignedIn(val account: Account, val expired: Boolean, val pagehoundLogin: String? = null,
+                        val pagehoundExpired: Boolean = false) : Session
 }
 
 /** Encrypts the password at rest. */
@@ -196,7 +197,7 @@ class AccountStore(private val prefs: DataStore<Preferences>, private val box: S
             Account(if (folder != null) FOLDER else "", "", "", isolated, folder, origin = isolated,
                 library = isolated, libraryId = isolated, nativeOnly = true, binding = ph?.binding)
         }
-        return Session.SignedIn(account, ph?.expired == true || (folder != null && p[EXPIRED] == true))
+        return Session.SignedIn(account, folder != null && p[EXPIRED] == true, ph?.login, ph?.expired == true)
     }
 
     /** Keep the cache names, UUIDs, places and source identities, never the credentials. */

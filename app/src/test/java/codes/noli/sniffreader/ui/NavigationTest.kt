@@ -327,6 +327,36 @@ class NavigationTest {
         shows("Create")
     }
 
+    @Test fun retryFromActivityChecksPagehound() {
+        state.value = state.value.copy(library = state.value.library.copy(line = SyncLine.PagehoundFailed))
+        startWith(folder, books)
+        rule.onNodeWithContentDescription("Activity").performClick()
+        tap("Couldn’t sync Pagehound · tap to retry")
+        assertEquals(listOf("check"), calls)
+    }
+
+    @Test fun reconnectFromFiltersRestoresTheLibraryChoices() {
+        val ph = codes.noli.sniffreader.data.pagehound.PagehoundSession("https://books.invalid", "reader", "u", "i", 1, "b",
+            download = true, analyze = false, manage = false, metadata = false)
+        state.value = state.value.copy(session = folder, hosted = ph,
+            library = state.value.library.copy(line = SyncLine.SignInAgain, binding = ph.binding))
+        rule.setContent { SrTheme {
+            MainScreen(state.value, SignInState(), "1", false, MainActions(onSignInAgain = { calls += "reconnect" }))
+        } }
+        tap("Sign in again")
+        browse("Filters")
+        gone("Private")
+        tap("Sign in to see libraries")
+        assertEquals(listOf("reconnect", "reconnect"), calls)
+        rule.runOnIdle {
+            state.value = state.value.copy(hosted = ph.copy(privateLibrariesV1 = true, login = "new",
+                uploadOptions = codes.noli.sniffreader.data.pagehound.UploadOptions(emptyList(), enabled = true)),
+                library = state.value.library.copy(line = SyncLine.UpToDate(1)))
+        }
+        gone("Sign in to see libraries")
+        shows("All books"); shows("Shared"); shows("Private")
+    }
+
     @Test fun sortStaysOpenUntilShowResults() {
         start(); browse("Sort books")
         tap("Date added"); shows("Sort books")

@@ -92,6 +92,9 @@ internal fun LibraryFilters(
         when (page) {
             FilterPage.OVERVIEW -> {
                 if (scope) {
+                    if (ui.onScope == null) ui.onSignInAgain?.let { reconnect ->
+                        TaskRow(ShelfTask("Sign in to see libraries", open = reconnect), glyph = Glyph.RECONNECT)
+                    }
                     ui.onScope?.let { choose ->
                         Label("Scope", Type.strong, Modifier.withTheNext())
                         for (view in LibraryScope.entries) PickRow(view, ui.scope, view.label) {

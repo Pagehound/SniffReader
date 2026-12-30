@@ -116,6 +116,7 @@ sealed interface SyncLine {
     data object Checking : SyncLine
     data class Downloading(val current: Int, val total: Int) : SyncLine
     data object Offline : SyncLine
+    data object PagehoundFailed : SyncLine
     data object SignInAgain : SyncLine
     data object NoSpace : SyncLine
     data class SomeFailed(val count: Int) : SyncLine
@@ -131,6 +132,19 @@ sealed interface SyncLine {
     data object FolderPartly : SyncLine
     /** No books in it, though there were some. */
     data object FolderEmpty : SyncLine
+}
+
+/** Reconnecting keeps the library binding but starts a new login. */
+internal data class HostedIssue(val login: String, val result: SyncResult)
+
+internal fun Session.SignedIn.syncLine(local: SyncLine, issue: HostedIssue?): SyncLine = when {
+    pagehoundExpired -> SyncLine.SignInAgain
+    issue == null || issue.login != pagehoundLogin -> local
+    issue.result == SyncResult.SIGN_IN_AGAIN -> SyncLine.SignInAgain
+    local == SyncLine.Checking || local == SyncLine.ChooseFolder || local == SyncLine.NoSpace || local is SyncLine.Adding -> local
+    issue.result == SyncResult.OFFLINE -> SyncLine.Offline
+    issue.result == SyncResult.FAILED -> SyncLine.PagehoundFailed
+    else -> local
 }
 
 /** Null [books] means they're still loading from the database. */
@@ -235,6 +249,7 @@ class LibraryRepository(
     /** Her choice and its queued download change together. Held only for a moment, so her tap never waits for a sync. */
     private val choosing = Mutex()
     private val activity = MutableStateFlow(Activity.IDLE)
+    private val hostedIssue = MutableStateFlow<HostedIssue?>(null)
     @Volatile private var lastAttemptAt = 0L
     @Volatile private var attempts = 0
 
@@ -277,6 +292,7 @@ class LibraryRepository(
             Library(books, series.associate { it.seriesId to it.sortName }, line, meta?.lastSuccessAt, meta?.lastResult, shelves, more.unsent > 0, more.photos.associate { it.name to it.photo!! },
                 audio = AudioLine(more.audio?.lastSuccessAt, more.audio?.lastResult, more.listening), copies = shelfCopies(books, rows, links), binding = s.account.binding)
         }.let { all -> s.account.tree?.let { tree -> all.forFolder(s, tree) } ?: if (s.account.hasBooks) all else all.forAudio() }
+            .combine(hostedIssue) { library, issue -> library.copy(line = s.syncLine(library.line, issue)) }
     }.distinctUntilChanged().flowOn(Dispatchers.IO)
 
     /** The same library, with a folder's own words for how it's doing. Nothing in it can be unsent. */
@@ -612,7 +628,11 @@ class LibraryRepository(
     /** When the network comes back. */
     suspend fun retryIfOffline() {
         val seen = attempts
-        syncIf { activity.value == Activity.OFFLINE && attempts == seen }
+        syncIf {
+            val issue = hostedIssue.value
+            attempts == seen && (activity.value == Activity.OFFLINE ||
+                issue?.result == SyncResult.OFFLINE && issue.login == (accounts.session.first() as? Session.SignedIn)?.pagehoundLogin)
+        }
     }
 
     /** Tapping the line. A second tap while a sync runs does nothing. */
@@ -634,7 +654,14 @@ class LibraryRepository(
     suspend fun syncHosted(binding: String): SyncResult = syncing.withLock { updateHosted(binding) }
 
     private suspend fun updateHosted(binding: String): SyncResult {
+        val session = accounts.session.first() as? Session.SignedIn ?: return SyncResult.SIGNED_OUT
+        if (session.account.binding != binding) return SyncResult.SIGNED_OUT
+        val login = session.pagehoundLogin ?: return SyncResult.SIGNED_OUT
         val result = native?.sync(binding) ?: return SyncResult.SIGNED_OUT
+        hostedIssue.value = when (result) {
+            SyncResult.SIGN_IN_AGAIN, SyncResult.OFFLINE, SyncResult.FAILED -> HostedIssue(login, result)
+            else -> null
+        }
         if (result == SyncResult.OK) {
             server()?.takeIf { it.binding == binding }?.let { a ->
                 queueDownloads(a, dao.books(a.key).filter { it.bookId >= PAGEHOUND_IDS }.map { it.bookId }.toSet())
@@ -653,25 +680,30 @@ class LibraryRepository(
         activity.value = Activity.CHECKING
         var after = Activity.OFFLINE
         var result = SyncResult.FAILED
+        var folderResult: SyncResult? = null
         try {
             result = when {
                 account.nativeOnly -> {
-                    val local = if (account.isFolder) folderLibrary.check(account, thorough = asked) else SyncResult.OK
+                    if (account.isFolder) folderResult = folderLibrary.check(account, thorough = asked)
                     val remote = account.binding?.let { updateHosted(it) }
-                    if (remote != null && remote != SyncResult.OK) remote else local
+                    if (remote != null && remote != SyncResult.OK) remote else folderResult ?: SyncResult.OK
                 }
                 account.isFolder -> folderLibrary.check(account, thorough = asked)
                 account.hasServer -> attempt(account)
                 absAccounts.current() != null -> recordings.sync()
                 else -> SyncResult.OK
             }
-            if ((result == SyncResult.OK || result == SyncResult.PARTLY) && lookups.wanted(account)) work.lookUp(account.key) // By itself, later: her sync never waits for it.
+            // Folder work and its saved status depend on the folder check, even when Pagehound is offline.
+            val checked = folderResult ?: result
+            if ((checked == SyncResult.OK || checked == SyncResult.PARTLY) && lookups.wanted(account)) work.lookUp(account.key)
             if (accounts.isChosen(account)) {
-                if (result == SyncResult.OK) accounts.setWorking(account)
+                if (checked == SyncResult.OK) accounts.setWorking(account)
                 val meta = dao.meta(account.key) ?: SyncMetaEntity(account.key)
-                dao.upsertMeta(meta.copy(lastSuccessAt = if (result == SyncResult.OK) now() else meta.lastSuccessAt, lastResult = result.name))
+                dao.upsertMeta(meta.copy(lastSuccessAt = if (checked == SyncResult.OK) now() else meta.lastSuccessAt, lastResult = checked.name))
             }
-            after = if (result == SyncResult.OFFLINE || result == SyncResult.FAILED) Activity.OFFLINE else Activity.IDLE
+            // Pagehound errors already have their own recovery action, independent of a folder check.
+            after = if (account.binding == null && (result == SyncResult.OFFLINE || result == SyncResult.FAILED))
+                Activity.OFFLINE else Activity.IDLE
         } catch (e: CancellationException) {
             after = before // Not a failure. The line goes back to what it said, and the next resume may try again.
             lastAttemptAt = 0
@@ -685,7 +717,8 @@ class LibraryRepository(
             if (account.isFolder && lastAttemptAt == began) lastAttemptAt = if (withContext(NonCancellable) { accounts.isChosen(account) }) now() else 0
             activity.value = after
         }
-        if (account.isFolder && result == SyncResult.OK) quietly("the audiobooks weren't arranged") { recordings.arrange(account) }
+        if (account.isFolder && after == Activity.IDLE && (folderResult ?: result) == SyncResult.OK)
+            quietly("the audiobooks weren't arranged") { recordings.arrange(account) }
         SrLog.i("sync", "finished: $result")
         return result
     }

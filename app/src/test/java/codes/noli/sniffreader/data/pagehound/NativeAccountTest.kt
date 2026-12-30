@@ -3,6 +3,11 @@ package codes.noli.sniffreader.data.pagehound
 import androidx.datastore.preferences.core.edit
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import codes.noli.sniffreader.data.Harness
+import codes.noli.sniffreader.data.HostedIssue
+import codes.noli.sniffreader.data.SyncLine
+import codes.noli.sniffreader.data.SyncResult
+import codes.noli.sniffreader.data.account.Session
+import codes.noli.sniffreader.data.syncLine
 import codes.noli.sniffreader.data.account.AbsAccountStore
 import codes.noli.sniffreader.data.account.AccountStore
 import codes.noli.sniffreader.data.account.LibraryPrefs
@@ -49,6 +54,24 @@ class NativeAccountTest {
     private suspend fun disconnect() {
         h.accountData.edit { it.remove(PagehoundClient.SESSION) }
         accounts.retireLogins()
+    }
+
+    @Test fun pagehoundFailuresDoNotAskForFolderAccess() = runBlocking {
+        accounts.useFolder("content://test/books", "Books")
+        connect()
+        val mixed = accounts.session.first() as Session.SignedIn
+        val local = SyncLine.UpToDate(42)
+        val denied = HostedIssue(session.login, SyncResult.SIGN_IN_AGAIN)
+        assertEquals(SyncLine.SignInAgain, mixed.syncLine(local, denied))
+        assertEquals(SyncLine.PagehoundFailed, mixed.syncLine(local, HostedIssue(session.login, SyncResult.FAILED)))
+        assertEquals(SyncLine.Offline, mixed.syncLine(local, HostedIssue(session.login, SyncResult.OFFLINE)))
+        connect(session.copy(expired = true))
+        val expired = accounts.session.first() as Session.SignedIn
+        assertEquals(SyncLine.SignInAgain, expired.syncLine(local, null))
+        connect(session.copy(login = "new login"))
+        val current = accounts.session.first() as Session.SignedIn
+        assertEquals(local, current.syncLine(local, denied))
+        assertEquals(SyncLine.ChooseFolder, current.syncLine(SyncLine.ChooseFolder, null))
     }
 
     @Test fun mixedUpgradeKeepsCacheKeysAndGrantsAndNeverOpensOldCredentials() = runBlocking {

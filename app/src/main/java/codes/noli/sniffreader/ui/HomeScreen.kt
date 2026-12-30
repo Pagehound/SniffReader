@@ -231,7 +231,7 @@ fun HomeScreen(
             HomePanel.CLOSED, HomePanel.NEW -> Unit
             HomePanel.ACTIVITY -> PageSheet("Activity", closed) {
                 TaskRow(
-                    ShelfTask(sync, ui.lastSync, if (line == SyncLine.SignInAgain || line == SyncLine.ChooseFolder) recover else null),
+                    ShelfTask(sync, ui.lastSync, if (line == SyncLine.SignInAgain || line == SyncLine.ChooseFolder || line == SyncLine.PagehoundFailed) recover else null),
                     glyph = reconnect,
                 )
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -500,6 +500,7 @@ fun syncText(line: SyncLine, now: Long, audioOnly: Boolean = false): String = wh
     SyncLine.Checking -> if (audioOnly) "Checking for audiobooks" else "Checking for new books"
     is SyncLine.Downloading -> "Downloading ${line.current} of ${line.total}"
     SyncLine.Offline -> if (audioOnly) "Offline" else "Offline · showing downloaded books"
+    SyncLine.PagehoundFailed -> "Couldn’t sync Pagehound · tap to retry"
     SyncLine.SignInAgain -> "Sign in again"
     SyncLine.NoSpace -> "Not enough space for new books"
     is SyncLine.SomeFailed -> if (line.count == 1) "1 book didn't download · tap to try again" else "${line.count} books didn't download · tap to try again"
@@ -552,7 +553,8 @@ private fun AuthorGrid(authors: List<AuthorShelf>, onAuthor: (AuthorShelf) -> Un
 private fun Empty(line: SyncLine, folder: Boolean, unreadable: Int, audioOnly: Boolean, actions: HomeActions) = Column(Modifier.fillMaxSize().padding(Dim.margin), Arrangement.Center, Alignment.CenterHorizontally) {
     val (title, help) = when (line) {
         SyncLine.Offline -> "Your library can't be reached" to "Check that Wi-Fi is on, then try again."
-        SyncLine.SignInAgain -> "The server didn't accept your password" to "Sign in again to see your books."
+        SyncLine.PagehoundFailed -> "Couldn’t sync Pagehound" to ""
+        SyncLine.SignInAgain -> "Reconnect to Pagehound" to ""
         SyncLine.Checking, SyncLine.NotYet, is SyncLine.Adding -> "Getting your library" to "Your books will show up here."
         SyncLine.ChooseFolder -> "Your folder can't be found" to "It may have been moved or renamed. Choose it again to see your books."
         SyncLine.FolderUnreadable, SyncLine.FolderPartly -> "Your folder can't be read" to "If it's on an SD card, check that the card is in."
@@ -563,7 +565,8 @@ private fun Empty(line: SyncLine, folder: Boolean, unreadable: Int, audioOnly: B
         else -> "No books yet" to "Books added to the server show up here by themselves."
     }
     Label(title, Type.book)
-    Label(help, Type.quiet, Modifier.padding(top = 8.dp, bottom = 24.dp))
+    if (help.isNotEmpty()) Label(help, Type.quiet, Modifier.padding(top = 8.dp))
+    Spacer(Modifier.height(24.dp))
     when (line) {
         SyncLine.SignInAgain -> SrButton("Sign in again", actions.onSignInAgain, primary = true, glyph = Glyph.RECONNECT)
         SyncLine.ChooseFolder -> SrButton("Choose folder", actions.onChooseFolder, primary = true)

@@ -1,6 +1,16 @@
 package codes.noli.sniffreader.data.pagehound
 
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import codes.noli.sniffreader.data.SyncLine
+import codes.noli.sniffreader.data.SyncResult
+import codes.noli.sniffreader.listen.AudioStore
+import codes.noli.sniffreader.listen.Voice
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.setMain
 import codes.noli.sniffreader.data.Harness
 import codes.noli.sniffreader.data.PlainBox
 import java.io.IOException
@@ -23,7 +33,7 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class PrivateLibrariesTest {
-    private val h = Harness()
+    private val h = Harness(nativeOnly = true)
     private val cert = HeldCertificate.Builder().addSubjectAlternativeName("localhost").build()
     private val tls = HandshakeCertificates.Builder().heldCertificate(cert).addTrustedCertificate(cert.certificate).build()
     private val server = MockWebServer()
@@ -133,6 +143,95 @@ class PrivateLibrariesTest {
         assertEquals(1, requests.count { it.first.endsWith("/publish") })
     }
 
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @Test fun reconnectAndHostedRetryKeepARealFolderFailureVisible() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val sounds = AudioStore(context, h.root.resolve("audio"), h.audio, h.absClient, h.accounts, h.absAccounts,
+            h.files, h.dao, h.queue) { h.settings.listening().auto }
+        val voice = Voice(context, this, h.dao, h.audio, h.accounts, h.absAccounts, h.listening, sounds, h.settings)
+        val positions = NativePositions(h.db, client, store, h.accounts, h.queue)
+        val media = NativeMedia(h.db, client, h.accounts, h.files)
+        val catalog = NativeCatalog(h.db, client, h.files, media, positions).also { it.store = store }
+        val library = PagehoundLibrary(h.db, h.accounts, client, store, catalog,
+            LegacyImport(h.db, h.files, store), positions, sounds, voice, h.queue) {}
+        h.library.native = library
+        advertised = false
+        val old = install()
+        assertTrue(h.library.useFolder("tree:Books"))
+        advertised = true
+        intercept = { if (it == "/v1/session/capabilities") MockResponse(403) else null }
+        assertEquals(SyncResult.SIGN_IN_AGAIN, h.library.sync())
+        assertEquals(SyncLine.SignInAgain, h.library.library.first().line)
+        val hash = "a".repeat(64)
+        val track = jsonObject("""{"path":"/v1/files/1","seconds":20,"bytes":100,"sha256":"$hash"}""")
+        val start = jsonObject("""{"revision":0,"seconds":0,"finished":false}""")
+        val text = JsonObject(jsonObject(ebook) + ("place" to start))
+        val recording = kotlinx.serialization.json.buildJsonObject {
+            jsonObject(audio).forEach { (key, value) -> put(key, value) }
+            put("place", start)
+            put("tracks", kotlinx.serialization.json.JsonArray(listOf(track)))
+            put("generation", NativeMedia.generation(listOf(hash)))
+        }
+        intercept = { if (it == "/v1/catalog") ok(page("$text,$recording")) else null }
+        Dispatchers.setMain(Dispatchers.Unconfined)
+        try {
+            library.connect(library.preview(old.server, "reader", "test"))
+        } finally {
+            Dispatchers.resetMain()
+        }
+        assertTrue(client.current()!!.privateLibrariesEnabled)
+        assertEquals(old.binding, client.current()!!.binding)
+        assertNotEquals(SyncLine.SignInAgain, h.library.library.first().line)
+        h.folder.unreadable = true
+        intercept = { if (it.startsWith("/v1/catalog")) MockResponse(503) else null }
+        assertEquals(SyncResult.FAILED, h.library.sync())
+        assertEquals(SyncLine.PagehoundFailed, h.library.library.first().line)
+        intercept = { null }
+        assertEquals(SyncResult.OK, h.library.syncHosted(old.binding))
+        assertEquals(SyncLine.FolderUnreadable, h.library.library.first().line)
+
+        // A second failed request shouldn't hide a retry in progress or a full disk.
+        h.folder.unreadable = false
+        h.folder.put("local.epub", codes.noli.sniffreader.data.epub("Local"))
+        h.freeBytes = 1000
+        server.close()
+        assertEquals(SyncResult.OFFLINE, h.library.syncHosted(old.binding))
+        assertEquals(SyncLine.Offline, h.library.library.first().line)
+        h.folder.beforeList = { assertEquals(SyncLine.Checking, h.library.library.first().line) }
+        assertEquals(SyncResult.OFFLINE, h.library.sync())
+        assertEquals(SyncLine.NoSpace, h.library.library.first().line)
+    }
+
+    @Test fun preDeviceLoginCanReconnectWithoutDiscardingTheOfflineShelf() = runBlocking {
+        advertised = false
+        val old = install()
+        val place = store.enqueue(old.binding, "a", "place", jsonObject("""{"seconds":5}"""))
+        val book = checkNotNull(dao.entry(old.binding, "a"))
+        advertised = true
+        intercept = { if (it == "/v1/session/capabilities") MockResponse(403) else null }
+        assertNull(client.negotiate(old))
+        assertEquals(old, client.current())
+        assertEquals(book, dao.entry(old.binding, "a"))
+        assertNotNull(dao.change(old.binding, place))
+        val fresh = install()
+        assertEquals(old.binding, fresh.binding)
+        assertNotEquals(old.login, fresh.login)
+        assertTrue(fresh.privateLibrariesEnabled)
+        assertEquals(book.bookId, dao.entry(fresh.binding, "a")!!.bookId)
+        assertNotNull(dao.change(fresh.binding, place))
+    }
+
+    @Test fun onlyForbiddenCapabilityUpgradeAsksForAnotherLogin() = runBlocking {
+        advertised = false
+        val old = install()
+        advertised = true
+        intercept = { if (it == "/v1/info") MockResponse(403) else null }
+        assertEquals(403, (runCatching { client.negotiate(old) }.exceptionOrNull() as PagehoundError).code)
+        intercept = { if (it == "/v1/session/capabilities") MockResponse(503) else null }
+        assertEquals(503, (runCatching { client.negotiate(old) }.exceptionOrNull() as PagehoundError).code)
+        assertEquals(old, client.current())
+    }
+
     @Test fun upgradeDiscardsOldCursorAndHoldsOldEditsWithoutLosingPlaces() = runBlocking {
         advertised = false
         val old = install()
@@ -143,7 +242,7 @@ class PrivateLibrariesTest {
         val note = store.enqueue(old.binding, "a", "bookmark", jsonObject("""{"seconds":3}"""))
         val place = store.enqueue(old.binding, "a", "place", jsonObject("""{"seconds":5}"""))
         advertised = true
-        val current = client.negotiate(old)
+        val current = checkNotNull(client.negotiate(old))
         assertTrue(current.privateLibrariesV1)
         assertEquals(old.login, current.login)
         assertEquals(old.binding, current.binding)

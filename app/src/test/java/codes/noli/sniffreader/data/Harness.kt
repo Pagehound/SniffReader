@@ -24,7 +24,7 @@ import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
 
 /** The real app minus WorkManager and the Android Keystore, on a real (temporary) database and disk. */
-class Harness(val cwa: FakeCwa = FakeCwa(), private val http: okhttp3.OkHttpClient = defaultHttpClient(), sending: Sending = Sending(), scanner: codes.noli.sniffreader.data.folder.AudioScanner? = null) {
+class Harness(val cwa: FakeCwa = FakeCwa(), private val http: okhttp3.OkHttpClient = defaultHttpClient(), sending: Sending = Sending(), scanner: codes.noli.sniffreader.data.folder.AudioScanner? = null, nativeOnly: Boolean = false) {
     private val context = ApplicationProvider.getApplicationContext<Context>()
     val root = File(context.cacheDir, UUID.randomUUID().toString()).apply { mkdirs() }
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
@@ -32,7 +32,7 @@ class Harness(val cwa: FakeCwa = FakeCwa(), private val http: okhttp3.OkHttpClie
     val dao = HookedDao(db.library())
     val queue = RecordingQueue()
     val accountData = PreferenceDataStoreFactory.create(scope = scope) { File(root, "account.preferences_pb") }
-    val accounts = AccountStore(accountData, PlainBox)
+    val accounts = AccountStore(accountData, PlainBox, nativeOnly)
     private val work = ServerAwareQueue(queue) { accounts.current()?.hasServer == true }
     var now = 1_800_000_000_000
     var freeBytes = Long.MAX_VALUE
@@ -64,7 +64,7 @@ class Harness(val cwa: FakeCwa = FakeCwa(), private val http: okhttp3.OkHttpClie
     // ---- audiobooks ----
     val abs by lazy { FakeAbs() }
     val audio = db.audio()
-    val absAccounts = codes.noli.sniffreader.data.account.AbsAccountStore(accountData, PlainBox)
+    val absAccounts = codes.noli.sniffreader.data.account.AbsAccountStore(accountData, PlainBox, nativeOnly)
     val absClient = codes.noli.sniffreader.data.remote.AbsClient(http, absAccounts)
     val listening = ListeningSync(audio, absClient, accounts, absAccounts, progress, work::pushListening, { settings.listening().finishes }, { key, r -> work.together(key, r.bookId, soon = true, here = false, itemId = r.itemId) }, { settings.listening().places != codes.noli.sniffreader.domain.Places.APART }) { now }
     /** What the voice would be doing. */

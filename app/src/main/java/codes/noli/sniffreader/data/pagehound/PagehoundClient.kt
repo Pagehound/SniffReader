@@ -234,14 +234,20 @@ class PagehoundClient(
             uploadOptions = UploadOptions.from(o, s.privateLibrariesV1))
     }
 
-    /** Upgrade an installed login in place. Never send a capability to a legacy server. */
-    internal suspend fun negotiate(s: PagehoundSession): PagehoundSession = withContext(Dispatchers.IO) {
+    /** Null means this login predates device registration and needs a fresh sign-in. */
+    internal suspend fun negotiate(s: PagehoundSession): PagehoundSession? = withContext(Dispatchers.IO) {
         if (s.privateLibrariesV1) return@withContext s
         val info = direct.newCall(Request.Builder().url("${s.server}/v1/info").build()).await().readObject(JSON_LIMIT)
         if (info.str("product") != "Pagehound" || info.long("version") != 1L ||
             info.text("instance") != s.instance || info.integer("generation") != s.generation) throw PagehoundError(409)
         if (!info.bool(PRIVATE_LIBRARIES)) return@withContext s
-        val reply = request(s, "/v1/session/capabilities", buildJsonObject { put("capabilities", capabilities) })
+        val reply = try {
+            request(s, "/v1/session/capabilities", buildJsonObject { put("capabilities", capabilities) })
+        } catch (e: PagehoundError) {
+            // A denied upgrade is specific to this endpoint. Keep the existing login and offline shelf.
+            if (e.code != 403) throw e
+            return@withContext null
+        }
         updateAccount(s, account(s.copy(privateLibrariesV1 = true), reply))
     }
 

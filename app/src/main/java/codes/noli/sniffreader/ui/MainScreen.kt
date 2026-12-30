@@ -1,6 +1,7 @@
 package codes.noli.sniffreader.ui
 
 import codes.noli.sniffreader.data.AudioFolderInfo
+import codes.noli.sniffreader.data.SyncLine
 import codes.noli.sniffreader.data.pagehound.privateLibrariesEnabled
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
@@ -210,7 +211,7 @@ fun MainScreen(state: MainState, signIn: SignInState, version: String, refreshAv
         onConnect = actions.onSignInAgain,
         onReview = if (ph == null || bridge.pending == 0 && bridge.onReview == null) null else ({ go("review") }),
         onCheckFolder = if (folder != null || audio.folder != null) actions.onSync else null,
-        onSignInAgain = if (ph?.expired == true) actions.onSignInAgain else null,
+        onSignInAgain = if (ph != null && (ph.expired || state.library.line == SyncLine.SignInAgain)) actions.onSignInAgain else null,
         onReadAlong = { id, start -> actions.onAlong(id, start, bridge.edition(id).alongStamp) },
         onAlongSetup = { go("along $it") },
         onAudio = { go("audio $it") },
