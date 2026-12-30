@@ -14,9 +14,17 @@ Sniff Reader is an ebook reader and audiobook player for Android e-ink devices. 
 
 Choose a folder of EPUBs on your device or SD card. Add an audiobook folder in Settings. Sniff Reader can match the narration to the text on the device.
 
-For a shared library, sign in to [Pagehound Server](https://github.com/Pagehound/PagehoundServer) with its HTTPS address and your account. EPUBs download automatically by default. Audiobooks stream unless you choose **Get audiobook** or change the download settings.
+For a hosted library, sign in to [Pagehound Server](https://github.com/Pagehound/PagehoundServer) with its HTTPS address and your account. EPUBs download automatically by default. Audiobooks stream unless you choose **Get audiobook** or change the download settings.
 
 Open a paired book and choose **Read** (open book), **Listen** (headphones) or **Read Along** (headphones over a book). When timing data is available, you can switch formats at the same passage. To use Read Along offline, download both editions and let the app save the timing data.
+
+## Private and shared books
+
+On compatible Pagehound servers, open **Filters** and choose **All books**, **Shared** or **Private**. This filters each hosted format separately. Your folder and SD card books stay local. Open **Editions** to see where the ebook and audiobook come from. If you have another private edition, choose **Use my edition** to review and replace a match for your account. Each edition keeps its saved place.
+
+If you have upload permission, tap **+** on the library screen. Check the destination, then choose one EPUB or audiobook. For several MP3 tracks, select them in playback order. Pagehound receives the files for review. Check the title, author, track order and destination before adding the book. If Pagehound suggests a shared match, choose **Keep private** or the named shared option.
+
+To share later, open the book and choose **More** → **Manage editions** while online. Review the selected formats and destination before confirming. Anyone with access to that library can download shared files if permitted. Withdrawing a book cannot recall copies already saved. If a connection drops during confirmation, use **Check last library change** to check the same decision.
 
 [Privacy policy](PRIVACY.md)
 

@@ -18,6 +18,10 @@ When you sign in, Sniff Reader sends your username and password over HTTPS to th
 
 The app requests the catalog, artwork, ebooks and audio from that server. It syncs saved places, reading and listening activity, bookmarks and their notes, ratings, the names of your personal collections and which books they contain. It also syncs Read Along preferences and changes to shared library information. Saved places and bookmarks can include a short excerpt to identify the passage across devices. Changes made offline can sync when you reconnect.
 
+When you choose files for upload, Sniff Reader sends the filenames, sizes and file contents to Pagehound for review. The server also receives your choice of library and any title and author you enter. Canceling the upload asks the server to discard the draft. If confirmation is interrupted, the app keeps the request on this device so you can retry the same decision.
+
+Private editions are visible only to your account in Pagehound. The server operator controls the underlying files, backups and retention. Sharing gives current and future members of the selected library access to the chosen edition, including information embedded in the original file. Losing access to that library can also end your access. A withdrawal cannot recall downloads from disconnected devices or copies people kept elsewhere.
+
 For hosted Read Along, Pagehound analyzes the copies on your server. Sniff Reader requests analysis status and timing information and can cache the results for offline use.
 
 If you upgrade from an earlier library connection, Sniff Reader can compare older downloads and saved places with the Pagehound library. You can review the destination and choose what to transfer.

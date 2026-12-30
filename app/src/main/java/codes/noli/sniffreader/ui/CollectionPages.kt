@@ -68,6 +68,7 @@ private fun ShelfScreen(name: String, books: List<LibraryBook>, others: List<Str
     if (renaming && onRename != null) return NameScreen("Rename $name", "Save", name, others, { renaming = false }, joins, if (joins) { t -> Genres.tidy(t, others) } else BookCollection::tidy) { renaming = false; onRename(it) }
     Column(Modifier.fillMaxSize()) {
         ScreenHeader(name, pages.onBack)
+        if (!joins && !asking) ActiveLibraryScope()
         if (asking && onRename != null) {
             Column(Modifier.padding(start = 68.dp, end = Dim.margin, bottom = 16.dp)) {
                 Label(question)

@@ -111,6 +111,7 @@ private class Catalog(
     val pending: List<PagehoundChange>, private val folders: Set<Long>,
 ) {
     val preferences = local.associate { it.item to it.json }
+    val memberships = memberships(preferences["collections"], pending)
     private val hosted = entries.associate { e ->
         val key = if (e.kind == "audio") e.audioId else "ebook:${e.bookId}"
         val data = e.json
@@ -171,10 +172,25 @@ private val activeJobs = setOf("queued", "running", "requested", "paused", "fail
 private val completedJobs = setOf("complete", "done", "completed", "ready")
 private fun JsonObject.jobState() = obj("analysis")?.str("state").orEmpty().lowercase()
 
+/** Either private format can replace an existing match. Pin the specific counterpart shown. */
+internal fun personalReplacement(text: JsonObject, audio: JsonObject): JsonObject? {
+    if (text.str("kind") != "epub" || audio.str("kind") != "audio" ||
+        text.str("visibility") != "private" && audio.str("visibility") != "private" ||
+        text.str("pair").isBlank() && audio.str("pair").isBlank() ||
+        text.str("pair") == audio.str("id") || audio.str("pair") == text.str("id")) return null
+    return buildJsonObject {
+        put("other", audio.text("id"))
+        put("otherGeneration", audio.text("generation"))
+        put("otherBase", audio.long("pairRevision"))
+        put("audienceRevision", text.integer("audienceRevision"))
+        put("otherAudienceRevision", audio.integer("audienceRevision"))
+    }
+}
+
 /** A pending action never replaces the last confirmed progress, or makes a remote map usable. */
 internal fun remoteAnalysis(
     item: JsonObject, analyze: Boolean, enabled: Boolean, textHere: Boolean, audioHere: Boolean,
-    downloads: Boolean, ready: Boolean, checked: String?, run: (String) -> Unit,
+    downloads: Boolean, ready: Boolean, checked: String?, personal: Boolean = false, run: (String) -> Unit,
 ): RemoteAnalysisUi {
     val job = item.obj("analysis")
     val state = item.jobState()
@@ -229,7 +245,7 @@ internal fun remoteAnalysis(
         fun action(name: String, label: String, confirm: Boolean = false) {
             add(JobAction(label, confirm) { run(name) })
         }
-        if (!enabled) return@buildList
+        if (!enabled || personal && !analyze) return@buildList
         when {
             pending in setOf("start", "again", "retry") -> action("cancel", "Cancel", true)
             pending.isNotEmpty() -> Unit
@@ -302,7 +318,7 @@ private class ShelfBridge(
             session?.let { dao.observeLocal(it.binding) } ?: flowOf(emptyList()),
             app.db.invalidationTracker.createFlow("files").map { library.folderIds(key) }.distinctUntilChanged(),
         ) { entries, pending, local, personal, folders ->
-            Catalog(entries, local + personal.filter { it.item.startsWith("prompt:") }, pending, folders)
+            Catalog(entries, local + personal.filter { it.item.startsWith("prompt:") || it.item in setOf("collections", "publishing") }, pending, folders)
         }
         return combine(library.observeLibrary(key), catalog, conditions, detail, app.db.invalidationTracker.createFlow("tied")) { rows, data, state, selected, _ ->
             build(rows.mapNotNull(data::book), data, state, selected)
@@ -322,6 +338,11 @@ private class ShelfBridge(
         val editions = mutableMapOf<Long, EditionUi>()
         val bookmarks = mutableMapOf<Long, List<SavedMark>>()
         val original = mutableMapOf<Pair<Long, String>, PositionBookmark>()
+        val replacements = RecordingChoices {
+            val book = books[selected]
+            if (book == null || session?.privateLibrariesEnabled != true || session.expired) emptyList()
+            else replacements(book, shown, data.pending)
+        }
         val alternatives = RecordingChoices {
             val book = books[selected]
             if (book?.text == null) emptyList()
@@ -333,7 +354,9 @@ private class ShelfBridge(
             val conflict = conflicts.firstOrNull { it.bookId == id }?.let {
                 ShelfTask("Choose a place", "${it.device} or ${it.server}", review)
             }
-            val info = edition(book, data, state, conflict, alternatives, id == selected)
+            val info = edition(book, data, state, conflict, alternatives, id == selected).let {
+                if (id == selected) it.copy(replacements = replacements) else it
+            }
             editions[id] = info
             val job = info.remote
             if (job != null && book.text != null && (book.text.data.jobState() in activeJobs ||
@@ -364,6 +387,7 @@ private class ShelfBridge(
             canDownloadAudio = session?.download == true && !session.expired,
             lastSync = state.checked,
             pending = data.pending.size,
+            publicationPending = session != null && data.preferences["publishing"]?.str("login") == session.login,
             connectLabel = when {
                 session != null -> null
                 account.legacy -> "Connect to Pagehound"
@@ -425,7 +449,7 @@ private class ShelfBridge(
             // A replacement may be waiting to install while the previous verified map still works.
             val installed = starts.ready && NativeMaps.installed(book.recording!!, main.data.str("mapId"))
             remoteAnalysis(main.data, analyze, allowed, book.textHere, book.audioHere, ebookDownload && audioDownload,
-                installed, state.checked?.let { "Last checked $it" }) { action ->
+                installed, state.checked?.let { "Last checked $it" }, target.personal) { action ->
                 if (!analyze && action == "cancel" && request != null) withdraw(request, target)
                 else change(book, "analysis", buildJsonObject {
                     put("action", action)
@@ -433,7 +457,16 @@ private class ShelfBridge(
                 }, shown = target)
             }
         } else null
-        val separate = book.localPair || book.mixed || (book.shared && main.canManage() && audio!!.canManage())
+        val separate = book.localPair || book.mixed || (book.shared && session?.expired == false &&
+            (target?.personal == true || main.canManage() && audio!!.canManage()))
+        fun Edition.format() = if (hosted && session?.privateLibrariesV1 == true && "visibility" in this.data)
+            HostedFormat(serverId, library.orEmpty(), this.data.str("visibility") == "private",
+                this.data.long("audienceRevision"), data.memberships[serverId].orEmpty(),
+                this.data.strings("sharingActions"), this.data.str("generation")) else null
+        val ebook = text?.format()
+        val recordingInfo = audio?.format()
+        val split = if (book.pair && (ebook != null || recordingInfo != null))
+            reading.splitFormats(state.online) else null
         val previous = if (selected && book.shared &&
             (text?.data?.obj("previous") != null || audio?.data?.obj("previous") != null))
             app.positions.returnPlaces(book.id, finishing = listened) else emptyList()
@@ -456,6 +489,7 @@ private class ShelfBridge(
                 suspend { app.positions.restore(shown) }
             },
             library = text?.library ?: audio?.library,
+            ebook = ebook, recording = recordingInfo, textOnly = split?.first, audioOnly = split?.second,
             ebookSource = text?.source?.label, audioSource = audio?.source?.label,
             ebookDownload = ebookDownload, audioDownload = audioDownload,
             canListen = audio != null && (book.audioHere || audio.source == Source.FOLDER ||
@@ -506,6 +540,36 @@ private class ShelfBridge(
         }
     }
 
+    private fun replacements(book: Book, books: List<Book>, pending: List<PagehoundChange>): List<ShelfTask> {
+        if (book.mixed || book.text?.hosted != true && book.audio?.hosted != true) return emptyList()
+        val blocked = pending.filter { it.kind in setOf("join", "separate") }.flatMap { it.targets }.toSet()
+        val options = mutableListOf<ShelfTask>()
+        fun offer(left: Book, right: Book) {
+            val text = left.text?.takeIf { it.hosted } ?: return
+            val audio = right.audio?.takeIf { it.hosted } ?: return
+            if (text.serverId in blocked || audio.serverId in blocked) return
+            val fields = personalReplacement(text.data, audio.data) ?: return
+            val new = if (left == book) audio else text
+            val kind = if (new == audio) "Audiobook" else "Ebook"
+            val match = if (left == book) text else audio
+            val who = if (new == audio) oneLine(right.recording!!.narrators).ifBlank { new.data.str("author") }
+                else new.data.str("author")
+            val detail = listOf(who, "Match with " + match.data.str("title") + " in " + match.library)
+                .filter(String::isNotBlank).joinToString("\n")
+            options += ShelfTask("$kind in ${new.library} · ${new.data.str("title")}", detail) {
+                change(left, "join", fields)
+            }
+        }
+        // Bring same-title alternatives to the first page without choosing a match for the reader.
+        for (candidate in books.sortedWith(compareBy<Book> { it.row.book.sortTitle != book.row.book.sortTitle }
+            .thenBy { it.row.book.sortTitle })) {
+            if (candidate == book || candidate.mixed) continue
+            offer(book, candidate)
+            offer(candidate, book)
+        }
+        return options
+    }
+
     private fun alternatives(book: Book, candidates: List<Book>, pending: List<PagehoundChange>): List<ShelfTask> =
         candidates.mapNotNull { candidate ->
             val text = book.text!!
@@ -516,8 +580,9 @@ private class ShelfBridge(
             val title = r.title
             val narrator = oneLine(r.narrators).ifEmpty { oneLine(r.authors) }
             val same = title.equals(book.row.book.title, ignoreCase = true)
+            val personal = text.data.str("visibility") == "private" || audio.data.str("visibility") == "private"
             val canJoin = !book.pair && text.unpaired && audio.unpaired && when {
-                shared -> text.canManage() && audio.canManage()
+                shared -> session?.expired == false && (personal || text.canManage() && audio.canManage())
                 mixed && session?.expired != false -> false
                 text.source == Source.LEGACY || audio.source == Source.LEGACY -> false
                 audio.source == Source.FOLDER -> candidate.audioHere
@@ -532,6 +597,7 @@ private class ShelfBridge(
                 return@mapNotNull ShelfTask(title, "Select again after Pagehound confirms the change")
             }
             val effect = when {
+                shared && personal -> "Join for my account"
                 shared -> "Join on Pagehound for everyone"
                 mixed && (hosted.confirmed.str("follow") != "apart" || hosted.confirmed.long("followRevision") == 0L) ->
                     "Keep places apart on Pagehound, then select again after sync"
@@ -541,6 +607,10 @@ private class ShelfBridge(
                 if (shared) change(book, "join", buildJsonObject {
                     put("other", audio.serverId)
                     put("otherBase", audio.data.long("pairRevision"))
+                    if (session?.privateLibrariesV1 == true) {
+                        put("audienceRevision", text.data.long("audienceRevision"))
+                        put("otherAudienceRevision", audio.data.long("audienceRevision"))
+                    }
                 })
                 else write {
                     if (matches(book) && matches(candidate)) app.recordings.joinLocal(book.id, audio.key)

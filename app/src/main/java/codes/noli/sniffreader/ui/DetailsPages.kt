@@ -44,6 +44,7 @@ data class DetailActions(
     val onDeleteGenre: (name: String, ids: Set<Long>) -> Unit = { _, _ -> },
     /** No name: in no series. No number: the next free one. */
     val onSeries: (bookId: Long, name: String?, number: Double?) -> Unit = { _, _, _ -> },
+    val forAudience: ((Long) -> DetailActions)? = null,
 )
 
 enum class DetailStep { ALL, GENRE, SERIES, NEW_SERIES, NUMBER }

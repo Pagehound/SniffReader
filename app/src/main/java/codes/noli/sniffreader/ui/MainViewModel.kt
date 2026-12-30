@@ -59,7 +59,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** Null while the first state is still being read from disk; the splash stays up until then. */
     val state: StateFlow<MainState?> = combine(session, c.library.library, c.settings.settings, shownAt, combine(c.online, hosted, ::Pair)) { user, library, settings, _, (online, hosted) ->
         val shown = if (hosted == null) settings else settings.copy(listening = settings.listening.copy(finishes = hosted.markRead))
-        MainState(user, library, shown, System.currentTimeMillis(), online, hosted)
+        // The three flows can emit in any order while switching accounts.
+        val binding = (user as? Session.SignedIn)?.account?.binding
+        if (binding != library.binding || binding != hosted?.binding) null
+        else MainState(user, library, shown, System.currentTimeMillis(), online, hosted)
     }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     val signIn = signInFlow.state
@@ -146,11 +149,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         onDelete = { id -> run { c.collections.delete(id) } },
         onSet = { id, bookId, inside -> run { c.collections.setBook(id, bookId, inside) } },
     )
-    val details = DetailActions(
-        onGenre = { bookId, genre, on -> run { c.details.setGenre(bookId, genre, on) } },
+    val details = detailActions(null).copy(forAudience = ::detailActions)
+    private fun detailActions(audience: Long?) = DetailActions(
+        onGenre = { bookId, genre, on -> run { c.details.setGenre(bookId, genre, on, audience) } },
         onRenameGenre = { from, to, ids -> run { c.details.renameGenre(from, to, ids) } },
         onDeleteGenre = { name, ids -> run { c.details.deleteGenre(name, ids) } },
-        onSeries = { bookId, name, number -> run { c.details.setSeries(bookId, name, number) } },
+        onSeries = { bookId, name, number -> run { c.details.setSeries(bookId, name, number, audience) } },
     )
     /** For the page and the audio, whichever there is. The voice stops first. */
     fun markFinished(id: Long) = run { silence(id); c.listening.markFinished(id) }

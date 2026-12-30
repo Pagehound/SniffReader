@@ -225,6 +225,12 @@ enum class Glyph(val draw: DrawScope.(Stroke) -> Unit = {}, val vector: Int? = n
     LIBRARY(vector = R.drawable.books),
     COLLECTIONS(vector = R.drawable.shelves),
     ACTIVITY(vector = R.drawable.activity_clock),
+    LOCK({ s ->
+        line(s, .19f to .44f, .81f to .44f, .81f to .9f, .19f to .9f, .19f to .44f)
+        drawArc(Ink.Black, 180f, 180f, false, Offset(size.width*.31f, size.height*.09f),
+            Size(size.width*.38f, size.height*.43f), style = s)
+        for (x in listOf(.31f, .69f)) line(s, x to .3f, x to .44f)
+    }),
     BOOKMARK({ s -> line(s, .22f to .12f, .78f to .12f, .78f to .9f, .5f to .7f, .22f to .9f, .22f to .12f) }),
     MORE({ for (x in listOf(.2f, .5f, .8f)) drawCircle(Ink.Black, size.minDimension * .076f, Offset(size.width * x, size.height * .5f)) }),
     MOON({ s ->

@@ -86,6 +86,7 @@ fun SearchScreen(text: TextFieldState, index: SearchIndex, actions: BookActions)
                 },
                 onGo = { asked = text.text.toString(); focusManager.clearFocus() })
         }
+        ActiveLibraryScope()
         val rows = remember(found) { found.series + found.authors + found.books }
         when {
             asked.isBlank() -> Label("Title, series, author or genre. \u201cthrone 3\u201d finds the third Throne of Glass.", Type.quiet, Modifier.padding(horizontal = 72.dp, vertical = 8.dp))

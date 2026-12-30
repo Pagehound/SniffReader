@@ -81,8 +81,14 @@ private fun state(b: LibraryBook) = when (b.status) {
 
 /** The whole series in order. The next one to read has its button right here. */
 @Composable
-fun SeriesScreen(shelf: SeriesShelf, online: Boolean, actions: BookActions) = Column(Modifier.fillMaxSize()) {
+fun SeriesScreen(
+    shelf: SeriesShelf, online: Boolean, actions: BookActions, shareable: List<HostedFormat> = emptyList(),
+) = Column(Modifier.fillMaxSize()) {
     ScreenHeader(shelf.name, actions.onBack)
+    val ui = LocalShelfUi.current
+    ui.onShare?.let { share ->
+        if (shareable.isNotEmpty()) SrButton("Share series", { share(shareable, true) }, Modifier.padding(horizontal = Dim.margin))
+    }
     val authors = shelf.books.flatMap { it.authors }.distinct()
     Label(listOf(if (authors.size > 2) "Several authors" else authors.joinToString(" and "),
         books(shelf.books.size) + if (shelf.finishedCount > 0) ", ${shelf.finishedCount} finished" else "").filter { it.isNotEmpty() }.joinToString(" · "),
@@ -127,7 +133,7 @@ fun AuthorScreen(author: AuthorShelf, actions: BookActions) = Column(Modifier.fi
     }
 }
 
-private enum class BookPanel { NONE, MORE, EDITIONS, RATING, MARKS, ABOUT, ANALYSIS, ALONG, RECORDINGS }
+private enum class BookPanel { NONE, MORE, EDITIONS, RATING, MARKS, ABOUT, ANALYSIS, ALONG, RECORDINGS, MY_EDITION }
 
 @Composable
 fun BookScreen(
@@ -168,6 +174,10 @@ fun BookScreen(
         else -> listOfNotNull(job.status, job.percent?.let { "$it%" }).joinToString(" · ")
     }
     val goToAudio = { actions.onAudio(book) }
+    val manage = ui.onShare?.let { share ->
+        val formats = listOfNotNull(info.ebook, info.recording).filter { it.actions.isNotEmpty() }
+        if (formats.isEmpty()) null else ShelfTask("Manage editions") { close(); share(formats, false) }
+    }
     val analyze = { if (job == null) goToAudio() else panel = BookPanel.ANALYSIS }
     Box(Modifier.fillMaxSize()) {
         BehindSheet(panel != BookPanel.NONE) {
@@ -207,6 +217,9 @@ fun BookScreen(
                     Column {
                         Rule()
                         val formats = when {
+                            info.ebook?.isPrivate == true && info.recording?.isPrivate == true -> "Private ebook and audiobook"
+                            info.ebook?.isPrivate == true -> if (pair) "Private ebook, audiobook in ${info.recording?.library ?: info.audioSource}" else "Private ebook"
+                            info.recording?.isPrivate == true -> if (pair) "Ebook in ${info.ebook?.library ?: info.ebookSource} and private audiobook" else "Private audiobook"
                             pair -> "Ebook and audiobook"
                             book.hasText -> "Ebook"
                             else -> "Audiobook"
@@ -279,6 +292,7 @@ fun BookScreen(
                 }
                 for (author in book.authors) TaskRow(ShelfTask(author, "Author") { close(); actions.onAuthor(author) })
                 if (book.seriesId != null) TaskRow(ShelfTask(seriesLine(book) ?: "Series", open = { close(); actions.onSeries(book.seriesId) }))
+                manage?.let { TaskRow(it) }
                 if (info.canEdit) TaskRow(ShelfTask("Details", book.genres.joinToString(", ").ifEmpty { null }) { close(); actions.onDetails(book) })
                 if (info.canCollect) TaskRow(ShelfTask("Collections", book.collections.joinToString(", ").ifEmpty { null }) { close(); actions.onCollections(book) })
                 if (book.status != ReadStatus.FINISHED) TaskRow(ShelfTask(
@@ -302,6 +316,7 @@ fun BookScreen(
             BookPanel.EDITIONS -> if (separation != null) PageSheet("Separate editions?", { separation = null }) {
                 val shared = info.ebookSource == "Pagehound" && info.audioSource == "Pagehound"
                 Label(when {
+                    info.sharedPair?.personal == true -> "This separates these editions for your account."
                     shared -> "This separates these editions for everyone using Pagehound."
                     info.mixed -> "This removes the link on this device. The Pagehound edition will keep its own place."
                     else -> "This separates these folder editions on this device."
@@ -311,16 +326,19 @@ fun BookScreen(
                     { separation?.invoke(); close() })
             } else PageSheet("Editions", close) {
                 if (book.hasText) {
-                    Section("Ebook")
-                    Label(listOfNotNull(info.ebookSource, if (book.downloaded) "On this device" else "Not downloaded",
-                        pageLocation(book)).joinToString(" · "), Type.quiet)
+                    val location = listOfNotNull(book.pageChapter?.let(::shortChapter),
+                        book.textProgress.takeIf { it > 0 }?.let(::percent)).joinToString(", ")
+                    EditionRow("Ebook", info.ebook, info.ebookSource,
+                        if (book.downloaded) "On this device" else "Not downloaded", location)
                 }
                 if (audio != null) {
-                    Section("Audiobook")
-                    TaskRow(ShelfTask(readBy(audio), listOfNotNull(info.audioSource,
+                    val location = listOfNotNull(audio.chapter?.let(::shortChapter),
+                        audio.at?.takeIf { it >= 1 }?.let(::elapsed)).joinToString(", ")
+                    EditionRow("Audiobook", info.recording, info.audioSource,
                         if (audio.onItsWay || audio.failed) downloadSummary(audio, download, online) else whereAudio(audio),
-                        audioLocation(audio)).joinToString(" · "), goToAudio))
+                        location, readBy(audio), goToAudio)
                 }
+                manage?.let { TaskRow(it) }
                 if (pair && info.places != null) {
                     Section("Reading and listening")
                     val shared = info.ebookSource == "Pagehound" && info.audioSource == "Pagehound"
@@ -328,20 +346,25 @@ fun BookScreen(
                     if (info.onPlaces != null) for ((value, name) in followChoices) PickRow(value, info.places, name, info.onPlaces)
                     else Label(followChoices.getValue(info.places), Type.quiet)
                 }
+                if (info.replacements.isNotEmpty()) TaskRow(ShelfTask("Use my edition",
+                    "Change the match for my account") { panel = BookPanel.MY_EDITION })
                 if (info.alternatives.isNotEmpty()) TaskRow(ShelfTask("Other recordings",
                     "${info.alternatives.size} available") { panel = BookPanel.RECORDINGS })
                 if (copies.isNotEmpty()) {
                     Section("Other copies")
                     for (copy in copies) {
                         val edition = ui.filterEdition(copy.bookId)
-                        val source = if (copy.hasText) edition.ebookSource ?: "On this device"
-                            else "Audiobook · " + (edition.audioSource ?: "Previous library")
+                        val source = when {
+                            copy.hasText -> edition.ebook?.label("Ebook") ?: edition.ebookSource ?: "On this device"
+                            else -> edition.recording?.label("Audiobook") ?: "Audiobook · " + (edition.audioSource ?: "Previous library")
+                        }
                         TaskRow(ShelfTask(source, listOf(copy.title, state(copy)).joinToString(" · ")) { actions.onBook(copy) })
                     }
                 }
                 if (info.onSeparate != null) TaskRow(ShelfTask("Separate editions", open = { separation = info.onSeparate }))
             }
             BookPanel.RECORDINGS -> RecordingList(info.alternatives, editions)
+            BookPanel.MY_EDITION -> RecordingList(info.replacements, editions, replacing = true)
             BookPanel.ANALYSIS -> if (job != null) RemotePanel(book, info, job, download, online, actions, audioActions, close) else PageSheet("Read Along analysis", close) {
                 Label("This job is no longer available.", Type.quiet)
             }
@@ -351,7 +374,7 @@ fun BookScreen(
 
 /** Only materialize the visible page, even if the server has thousands of other recordings. */
 @Composable
-private fun RecordingList(choices: List<ShelfTask>, back: () -> Unit) {
+private fun RecordingList(choices: List<ShelfTask>, back: () -> Unit, replacing: Boolean = false) {
     BackHandler(onBack = back)
     val page = rememberSaveable { mutableIntStateOf(0) }
     var selected by remember { mutableStateOf<ShelfTask?>(null) }
@@ -360,8 +383,8 @@ private fun RecordingList(choices: List<ShelfTask>, back: () -> Unit) {
     val dense = LocalConfiguration.current.screenWidthDp < 500 || LocalDensity.current.fontScale > 1.15f
     BehindSheet(choice != null) {
         Column(Modifier.fillMaxSize().sheet()) {
-            ScreenHeader("Other recordings", back)
-            if (choices.isEmpty()) Label("No other recordings", Type.quiet, Modifier.padding(Dim.margin))
+            ScreenHeader(if (replacing) "Use my edition" else "Other recordings", back)
+            if (choices.isEmpty()) Label(if (replacing) "No other matches" else "No other recordings", Type.quiet, Modifier.padding(Dim.margin))
             else PagedGrid(choices, Across.LIST, if (dense) 152.dp else 114.dp, page,
                 Modifier.fillMaxSize().padding(horizontal = Dim.margin)) { task ->
                 Column(Modifier.fillMaxSize().clickable(role = Role.Button, enabled = task.open != null) {
@@ -373,18 +396,49 @@ private fun RecordingList(choices: List<ShelfTask>, back: () -> Unit) {
             }
         }
     }
-    if (choice != null) PageSheet("Use this recording?", leave) {
+    if (choice != null) PageSheet(if (replacing) "Change my match?" else "Use this recording?", leave) {
         val available = choices.firstOrNull { it === choice }
         Label(choice.title, Type.strong)
         choice.detail?.let { Label(it, modifier = Modifier.padding(vertical = 10.dp)) }
-        if (available?.open != null) SrButton("Continue", { leave(); back(); available.open.invoke() }, primary = true)
-        else Label("The recording changed. Choose it again.", Type.quiet)
+        if (replacing) Label("This replaces your current match. Other readers keep theirs. Each edition keeps its saved place.",
+            modifier = Modifier.padding(bottom = 16.dp))
+        if (available?.open != null) SrButton(if (replacing) "Use my edition" else "Continue",
+            { leave(); back(); available.open.invoke() }, primary = true)
+        else Label("The edition changed. Choose it again.", Type.quiet)
+        if (replacing) SrButton("Cancel", leave, Modifier.padding(top = 12.dp))
     }
 }
 
 private val followChoices = linkedMapOf(Places.TOGETHER to "Keep together", Places.ASK to "Ask me", Places.APART to "Keep apart")
 
 private val LibraryBook.textProgress get() = if (audio == null) progress else pageProgress
+
+private fun HostedFormat.label(name: String) = if (isPrivate) "Private ${name.lowercase()}" else "$name in $library"
+
+@Composable
+private fun EditionRow(
+    name: String, edition: HostedFormat?, source: String?, availability: String, location: String,
+    narration: String? = null, open: (() -> Unit)? = null,
+) {
+    Row(Modifier.fillMaxWidth().heightIn(min = Dim.touch)
+        .then(if (open == null) Modifier else Modifier.clickable(role = Role.Button, onClick = open))
+        .padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Label(edition?.label(name) ?: name, Type.strong, Modifier.weight(1f, fill = false))
+                if (edition?.isPrivate == true) {
+                    Spacer(Modifier.width(8.dp))
+                    GlyphMark(Glyph.LOCK, 20.dp)
+                }
+            }
+            if (!narration.isNullOrBlank()) Label(narration, Type.quiet)
+            Label(listOfNotNull(source.takeIf { edition == null }, availability).joinToString(", "), Type.quiet)
+            if (location.isNotBlank()) Label(location, Type.quiet)
+        }
+        if (open != null) GlyphMark(Glyph.FORWARD, 26.dp)
+    }
+}
+
 private fun pageLocation(book: LibraryBook) = listOfNotNull(book.pageChapter?.let(::shortChapter), percent(book.textProgress)).joinToString(" · ")
 private fun audioLocation(audio: Audio) = listOfNotNull(audio.chapter?.let(::shortChapter), elapsed(audio.at ?: 0.0)).joinToString(" · ")
 
