@@ -25,6 +25,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -218,6 +219,7 @@ fun MainScreen(state: MainState, signIn: SignInState, version: String, refreshAv
         onReadAlong = { id, start -> actions.onAlong(id, start, bridge.edition(id).alongStamp) },
         onAlongSetup = { go("along $it") },
         onAudio = { go("audio $it") },
+        onActivity = { go("activity") },
         onEditions = { go("editions $it") },
         onNewCollection = { actions.collections.onCreate(it, null) },
         onOpenMark = { id, markId ->
@@ -350,7 +352,7 @@ fun MainScreen(state: MainState, signIn: SignInState, version: String, refreshAv
     Column(Modifier.fillMaxSize()) { Box(Modifier.weight(1f)) {
     BehindSheet(refining) { places.SaveableStateProvider(live.last()) {
         val found = when (top?.substringBefore(' ')) {
-            null -> HomeScreen(state.library, state.settings, tab, shelf, place, HomeActions(
+            null, "activity" -> HomeScreen(state.library, state.settings, tab, shelf, place, HomeActions(
                 onSync = actions.onSync,
                 onSettings = { open = open + "settings" },
                 onSignInAgain = actions.onSignInAgain,
@@ -368,7 +370,9 @@ fun MainScreen(state: MainState, signIn: SignInState, version: String, refreshAv
                 onCollection = { go("collection ${it.id}") },
                 onSearch = { typed.clearText(); open = open + "search" },
                 onAudio = { go("audio $it") },
-            ), state.now, folder != null, state.online, running, active, if (strip != null) ({ playerStrip() }) else null, source, branch, format, homePanel)
+            ), state.now, folder != null, state.online, running, active, if (strip != null) ({ playerStrip() }) else null, source, branch, format,
+                // Opened from the player, it goes back there.
+                if (top == null) homePanel else remember { ActivityOnly { open = open.filterNot { it == "activity" } } })
             "listen" -> books.firstOrNull { it.bookId.toString() == which && it.audio != null }?.let { b ->
                 val playing = audio.playing?.takeIf { it.bookId == b.bookId }
                 if (playing?.ended == true) ReaderViewModel.afterBook(state.library.titleFor(b.bookId) ?: b, state.library.titles, state.online).let { after ->
@@ -465,12 +469,20 @@ fun MainScreen(state: MainState, signIn: SignInState, version: String, refreshAv
     } }
     if (refining) LibraryFilters(state.library, format, shelf, { shelf = it }) { refining = false }
     }
-        if (top != null) playerStrip()
+        if (top != null && top != "activity") playerStrip()
     }
     }
 }
 
 private const val HOME = "home"
+
+/** Home with its Activity sheet open. Closing the sheet leaves that page. */
+private class ActivityOnly(private val close: () -> Unit) : MutableState<HomePanel> {
+    override var value get() = HomePanel.ACTIVITY
+        set(panel) { if (panel != HomePanel.ACTIVITY) close() }
+    override fun component1() = value
+    override fun component2(): (HomePanel) -> Unit = { value = it }
+}
 
 private fun time(at: Long) = Instant.ofEpochMilli(at).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM, FormatStyle.SHORT))
 

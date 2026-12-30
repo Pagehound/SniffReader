@@ -57,7 +57,10 @@ import codes.noli.sniffreader.domain.AudioText
 import codes.noli.sniffreader.domain.ServerListening
 import codes.noli.sniffreader.domain.Shape
 import codes.noli.sniffreader.domain.Sound
+import codes.noli.sniffreader.domain.WaveformBook
+import codes.noli.sniffreader.domain.WaveformNews
 import codes.noli.sniffreader.domain.WaveformRef
+import codes.noli.sniffreader.domain.WaveformStatus
 import codes.noli.sniffreader.domain.sharedLevels
 import codes.noli.sniffreader.listen.Playing
 import codes.noli.sniffreader.listen.StopAfter
@@ -73,7 +76,9 @@ import codes.noli.sniffreader.domain.Shelf
 import codes.noli.sniffreader.domain.Shelves
 import codes.noli.sniffreader.domain.Where
 import codes.noli.sniffreader.domain.sortTitle
+import androidx.compose.ui.test.onAllNodesWithText
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -119,6 +124,45 @@ abstract class Screens(private val folder: String, private val textSize: Float) 
         waveform = { if (it == itemId) WaveformRef(it, "g", "/v1/waveforms/1") else null },
         waveforms = KnownWaveforms(itemId to Shape("g", Sound.bars(sharedLevels()))),
     )
+
+    /** Pagehound is still drawing them. */
+    private fun ShelfUi.drawing(status: WaveformStatus, titles: List<String>) = copy(
+        recordings = titles.mapIndexed { i, title -> heard(title).let { it.audio!!.itemId + i to WaveformBook("r$i", it.bookId, title, false) } }.toMap(),
+        news = object : WaveformNews by WaveformNews.None { override val status = MutableStateFlow<WaveformStatus?>(status) },
+        canRetryWaveforms = true, onBook = {}, onActivity = {},
+    )
+    private fun activity(name: String, status: WaveformStatus) {
+        shot(name) {
+            val jobs = listOf(ShelfTask("Slack Water", "Pagehound\nMatching narration (42%)", heard("Slack Water").bookId) {})
+            CompositionLocalProvider(LocalShelfUi provides ShelfUi(tasks = jobs, lastSync = "Dec 30, 2026, 9:41 AM")
+                .drawing(status, listOf("The Drowned Bell", "Harbour Songs", "Slack Water", "Salt and Iron Weather"))) {
+                HomeScreen(library(b = heard), Settings(), HomeTab.HOME, Shelf.ALL, Where.ANYWHERE, HomeActions(), now,
+                    panelState = mutableStateOf(HomePanel.ACTIVITY))
+            }
+        }
+    }
+    private val later get() = System.currentTimeMillis() + 24 * 3_600_000L + 60_000
+    @Test fun activityWaveforms() {
+        activity("activity-waveforms", WaveformStatus(13, 47, 33, "r0", 1140, failed = mapOf("r1" to later)))
+        rule.onNodeWithText("Drawing now", substring = true).assertExists()
+        org.junit.Assert.assertEquals(1, rule.onAllNodesWithText("Slack Water", substring = false).fetchSemanticsNodes().count { it.boundsInRoot.top > 0 && "Matching" in it.config.toString() })
+    }
+    @Test fun activityManyFailures() = activity("activity-waveforms-failed", WaveformStatus(1, 6, 1, "r0", 50, failed = (4..7).associate { "r$it" to later }))
+
+    private fun noted(name: String, status: WaveformStatus) {
+        val b = heard("Slack Water")
+        val ui = ShelfUi(edition = { EditionUi(ready = false, places = Places.TOGETHER) }).drawing(status, listOf("Slack Water"))
+            .let { it.copy(recordings = mapOf(b.audio!!.itemId to it.recordings.values.single())) }
+        val content = @Composable { CompositionLocalProvider(LocalShelfUi provides ui) { ListenScreen(b, b.audio!!, playing(b.title), ListeningSettings(), AudioActions(), {}) } }
+        shot(name, content = content)
+    }
+    @Test fun playerWithoutAWaveform() = noted("pagehound-player-drawing", WaveformStatus(3, 6, 3, "r0"))
+    /** The longest of the reasons. */
+    @Test fun playerWaitingForTheHours() {
+        noted("pagehound-player-hours", WaveformStatus(3, 6, 3, resting = true))
+        rule.onNodeWithText("See progress", useUnmergedTree = true).assertIsDisplayed()
+        rule.onNodeWithContentDescription("Pause").assertIsDisplayed()
+    }
 
     private fun shot(name: String, measured: String = "", content: @Composable () -> Unit) {
         RuntimeEnvironment.setFontScale(textSize)

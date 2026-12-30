@@ -125,17 +125,19 @@ fun HomeScreen(
     val books = scoped.books.orEmpty()
     val closed = { panel = HomePanel.CLOSED }
     fun browse(to: HomeTab) { closed(); actions.onTab(to) }
-    val downloading = download?.let { d ->
-        val book = books.firstOrNull { it.audio?.itemId == d.itemId && it.audio.onItsWay }
-        book?.audio?.let { ShelfTask(book.title, downloadSummary(it, d, online)) { actions.onAudio(book.bookId) } }
+    fun downloading(from: List<LibraryBook>) = download?.let { d ->
+        val book = from.firstOrNull { it.audio?.itemId == d.itemId && it.audio.onItsWay }
+        book?.audio?.let { ShelfTask(book.title, downloadSummary(it, d, online), book.bookId) { actions.onAudio(book.bookId) } }
     }
-    val activity = buildList {
+    fun activity(from: List<LibraryBook>) = buildList {
         running?.let {
-            add(ShelfTask(it.title, "This device · ${it.analysis.summary()}") { actions.onAudio(it.analysis.target.bookId) })
+            add(ShelfTask(it.title, "This device · ${it.analysis.summary()}", it.analysis.target.bookId) { actions.onAudio(it.analysis.target.bookId) })
         }
-        downloading?.let(::add)
+        downloading(from)?.let(::add)
         addAll(ui.tasks)
     }
+    val downloading = downloading(books)
+    val activity = activity(books)
     val line = library.line
     val sync = syncText(line, now, library.audioOnly)
     val reconnect = if (line == SyncLine.SignInAgain) Glyph.RECONNECT else null
@@ -242,7 +244,8 @@ fun HomeScreen(
                 ui.onReview?.let { TaskRow(ShelfTask("Review changes", open = it)) }
                 if (ui.pending > 0) Label(if (ui.pending == 1) "1 change pending" else "${ui.pending} changes pending", Type.strong, Modifier.padding(vertical = 10.dp))
                 ui.privateUsage?.let { Label(it, Type.quiet, Modifier.padding(vertical = 12.dp)) }
-                activity.forEach { TaskRow(it) }
+                // A filter on the shelf doesn't stop any work.
+                WorkList(activity(library.books.orEmpty()))
             }
             HomePanel.FILTER -> LibraryFilters(library, formatState, shelf, actions.onShelf,
                 scope = true, sourceState = sourceState, branchState = branchState,

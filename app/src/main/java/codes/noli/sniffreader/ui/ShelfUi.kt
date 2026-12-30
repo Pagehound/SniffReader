@@ -6,6 +6,8 @@ import codes.noli.sniffreader.data.pagehound.SharedPair
 import codes.noli.sniffreader.domain.LibraryBook
 import codes.noli.sniffreader.domain.Places
 import codes.noli.sniffreader.domain.Proof
+import codes.noli.sniffreader.domain.WaveformBook
+import codes.noli.sniffreader.domain.WaveformNews
 import codes.noli.sniffreader.domain.WaveformRef
 import codes.noli.sniffreader.domain.Waveforms
 
@@ -49,6 +51,12 @@ data class ShelfUi(
     val waveforms: Waveforms = Waveforms.None,
     /** False while the shelf is being read again. What's drawn stays until it's known. */
     val resolved: Boolean = true,
+    /** Pagehound's recordings, by our own id. */
+    val recordings: Map<String, WaveformBook> = emptyMap(),
+    val news: WaveformNews = WaveformNews.None,
+    val canRetryWaveforms: Boolean = false,
+    val onBook: ((bookId: Long) -> Unit)? = null,
+    val onActivity: (() -> Unit)? = null,
     /** The voice while it's on, once a minute like everything else that's drawn of it. Its saved place moves every ten seconds. */
     val heard: VoiceNow? = null,
 )
@@ -102,7 +110,10 @@ data class AlongRequest(val pair: SharedPair, val login: String, val followRevis
 }
 class AlongPreparation(val request: AlongRequest, val online: Boolean, val prepare: suspend () -> Boolean)
 
-data class ShelfTask(val title: String, val detail: String? = null, val open: (() -> Unit)? = null)
+data class ShelfTask(val title: String, val detail: String? = null, val open: (() -> Unit)? = null,
+    /** For work on a book. All of one book's belongs together. */
+    val bookId: Long? = null)
+fun ShelfTask(title: String, detail: String? = null, bookId: Long? = null, open: () -> Unit) = ShelfTask(title, detail, open, bookId)
 
 enum class RequiredDownload { EBOOK, AUDIOBOOK }
 
