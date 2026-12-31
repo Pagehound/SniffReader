@@ -384,4 +384,58 @@ class ShelfCopiesTest {
         assertEquals(mapOf(2L to id), group(local,host).parent)
         assertEquals(emptyMap<Long,Long>(), group(local,host,host.copy(book = host.book.copy(bookId = id+1))).parent)
     }
+
+    private fun hosted(n: Long, title: String = "Slack Water", r: RecordingEntity? = null) =
+        row(id + n, r?.copy(bookId = id + n)).let { it.copy(book = it.book.copy(title = title)) }
+    private fun same(vararg links: Pair<Long, List<Long>>) = EditionAliases.from(links.map { (n, copies) ->
+        PagehoundEntry("dev", "uuid-${id + n}", id + n, """{"id":"uuid-${id + n}","kind":"epub","generation":"g$n","copies":[${
+            copies.joinToString(",") { "\"uuid-${id + it}\"" }}]}""")
+    })
+
+    @Test fun hostedEbooksWithTheSameTextAreOneBookWhateverTheirTitles() {
+        val rows = listOf(hosted(1, "Renamed"), hosted(2, r = voice), hosted(3, "Another edition"), hosted(4, "Another book"))
+        val books = libraryBooks(rows, listOf(saga))
+        // Either side can carry the link, and links lead on to each other.
+        for (links in listOf(same(1L to listOf(2L), 3L to listOf(1L)), same(1L to listOf(2L, 3L)),
+            same(2L to listOf(1L), 1L to listOf(3L, 2L), 3L to listOf(1L)), same(3L to listOf(1L, 99L), 2L to listOf(1L)))) {
+            val copies = shelfCopies(books, rows, links)
+            assertEquals(mapOf(id + 1 to id + 2, id + 3 to id + 2), copies.parent)
+            assertEquals(listOf(id + 2, id + 4), copies.titles(books).map { it.bookId })
+            assertEquals(4, books.size)
+            assertNull(books.first().audio)
+        }
+        // An older server sends no links, and an unknown edition adds none.
+        for (links in listOf(same(), same(1L to emptyList()), same(1L to listOf(99L))))
+            assertEquals(4, shelfCopies(books, rows, links).titles(books).size)
+    }
+
+    @Test fun theLastOpenedCopyLeadsWithoutNarrationAndEachKeepsItsPlace() {
+        val first = hosted(1).let { it.copy(book = it.book.copy(lastOpenedAt = 10)) }
+        val second = hosted(2).let { it.copy(book = it.book.copy(lastOpenedAt = 20), status = ReadStatus.READING,
+            locatorJson = "page", totalProgression = .4) }
+        val links = same(1L to listOf(2L))
+        fun title(vararg rows: BookWithState): LibraryBook {
+            val books = libraryBooks(rows.toList(), listOf(saga))
+            return shelfCopies(books, rows.toList(), links).titles(books).single()
+        }
+        assertEquals(id + 2, title(first, second).bookId)
+        assertEquals("page", title(first, second).locator)
+        // Narration leads, but Continue opens the copy that was being read.
+        val paired = hosted(1, r = voice)
+        val shown = title(paired, second)
+        assertEquals(id + 1, shown.bookId)
+        assertEquals(id + 2, shown.readingCopyId)
+        assertNull(shown.locator)
+    }
+
+    @Test fun aLocalCopyFollowsTheLeadingHostedCopy() {
+        // Two hosted editions are ambiguous until the server says they are one text.
+        val local = folder.copy(book = folder.book.copy(seriesId = null, seriesIndex = null), seriesName = null)
+        val rows = listOf(local, hosted(1), hosted(2).let { it.copy(book = it.book.copy(lastOpenedAt = 5)) })
+        val books = libraryBooks(rows, listOf(saga))
+        assertEquals(emptyMap<Long, Long>(), shelfCopies(books, rows).parent)
+        val copies = shelfCopies(books, rows, same(1L to listOf(2L)))
+        assertEquals(mapOf(2L to id + 2, id + 1 to id + 2), copies.parent)
+        assertEquals(listOf(id + 2), copies.titles(books).map { it.bookId })
+    }
 }

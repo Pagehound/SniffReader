@@ -26,7 +26,7 @@ On older Pagehound servers, Sniff Reader hides status changes that would move yo
 
 ## Private and shared books
 
-On compatible Pagehound servers, open **Filters** and choose **All books**, **Shared** or **Private**. This filters each hosted format separately. Your folder and SD card books stay local. Open **Editions** to see where the ebook and audiobook come from. If you have another private edition, choose **Use my edition** to review and replace a match for your account. Each edition keeps its saved place.
+On compatible Pagehound servers, open **Filters** and choose **All books**, **Shared** or **Private**. This filters each hosted format separately. Your folder and SD card books stay local. Open **Editions** to see where the ebook and audiobook come from. When Pagehound Server 0.1.7 or later finds two ebook files with the same text, the library shows one book and lists the other file there. If you have another private edition, choose **Use my edition** to review and replace a match for your account. Each edition keeps its saved place.
 
 If you have upload permission, tap **+** on the library screen. Check the destination, then choose one EPUB or audiobook. For several MP3 tracks, select them in playback order. Pagehound receives the files for review. Check the title, author, track order and destination before adding the book. If Pagehound suggests a shared match, choose **Keep private** or the named shared option.
 

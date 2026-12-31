@@ -87,7 +87,7 @@ interface PagehoundDao {
     @Query("SELECT * FROM pagehound_entries WHERE binding = :binding AND active = 1")
     fun observeEntries(binding: String): Flow<List<PagehoundEntry>>
     @Query("""SELECT * FROM pagehound_entries WHERE binding = :binding AND active = 1
-        AND bookId > 0 AND instr(data, 'ebook-copy-v1') > 0""")
+        AND bookId > 0 AND (instr(data, 'ebook-copy-v1') > 0 OR instr(data, '"copies":["') > 0)""")
     fun observeCopyAliases(binding: String): Flow<List<PagehoundEntry>>
     @Query("SELECT * FROM pagehound_entries WHERE binding = :binding AND item = :item AND active = 1")
     suspend fun entry(binding: String, item: String): PagehoundEntry?

@@ -1,6 +1,7 @@
 package codes.noli.sniffreader.ui
 
 import codes.noli.sniffreader.data.Library
+import codes.noli.sniffreader.data.ShelfCopies
 import codes.noli.sniffreader.data.SyncLine
 import codes.noli.sniffreader.data.pagehound.Destination
 import codes.noli.sniffreader.data.pagehound.PAGEHOUND_IDS
@@ -140,6 +141,31 @@ class LibraryScopeTest {
         assertEquals(listOf(text), files.scoped(ui.copy(scope = LibraryScope.PRIVATE)).titles)
         assertEquals(listOf(other), files.scoped(ui.copy(scope = LibraryScope.SHARED)).titles)
         assertEquals(2, all.books!!.size)
+    }
+
+    @Test fun copiesWithTheSameTextStayOneBookInEveryScope() {
+        val other = text.copy(bookId = id + 1, title = "Shared file")
+        // The two groupings can prefer different copies. Neither book may disappear.
+        for ((spare, lead) in listOf(id to other.bookId, other.bookId to id)) {
+            val files = library.copy(books = listOf(text, other), copies = ShelfCopies(mapOf(spare to lead)))
+            val ui = ShelfUi(onScope = {}, filterEdition = { book ->
+                EditionUi(ebook = HostedFormat("file$book", "Home", book == id, 1, generation = "same-bytes"))
+            })
+            assertEquals(listOf(lead), files.scoped(ui).titles.map { it.bookId })
+            assertEquals(listOf(text), files.scoped(ui.copy(scope = LibraryScope.PRIVATE)).titles)
+            assertEquals(listOf(other), files.scoped(ui.copy(scope = LibraryScope.SHARED)).titles)
+        }
+        // Hiding the narration leaves two files of one ebook.
+        val files = library.copy(books = listOf(both, other), copies = ShelfCopies(mapOf(other.bookId to id)))
+        val mine = ui(LibraryScope.PRIVATE)
+        val hidden = mine.copy(filterEdition = { if (it == id) mine.filterEdition(it) else
+            EditionUi(ebook = HostedFormat("copy", "Books", true, 1), textOnly = other) })
+        assertEquals(listOf(text), files.scoped(hidden).titles)
+        // The ebook stays visible when only the lead's narration is in scope.
+        val narration = ui(LibraryScope.SHARED)
+        val apart = narration.copy(filterEdition = { if (it == id) narration.filterEdition(it) else
+            EditionUi(ebook = HostedFormat("copy", "Books", false, 1), textOnly = other) })
+        assertEquals(listOf(spoken, other), files.scoped(apart).titles)
     }
 
     @Test fun anIdenticalStandaloneRecordingIsListedUnderThePairInAllBooks() {

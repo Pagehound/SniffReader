@@ -5,6 +5,7 @@ import codes.noli.sniffreader.data.pagehound.PAGEHOUND_IDS
 import codes.noli.sniffreader.data.pagehound.PagehoundEntry
 import codes.noli.sniffreader.data.pagehound.objects
 import codes.noli.sniffreader.data.pagehound.str
+import codes.noli.sniffreader.data.pagehound.strings
 import java.security.MessageDigest
 
 /**
@@ -12,7 +13,11 @@ import java.security.MessageDigest
  * a new audio pairing, place migration or a network request. No local key is sent during sync.
  * The catalog records the destination generation so replacement media cannot inherit a link.
  */
-internal data class EditionAliases(private val targets: Map<String, Set<Target>> = emptyMap()) {
+internal data class EditionAliases(
+    private val targets: Map<String, Set<Target>> = emptyMap(),
+    /** Ebooks whose text the server found to be the same, as groups of item IDs. */
+    val sameText: Set<Set<String>> = emptySet(),
+) {
     data class Target(val id: Long, val item: String, val generation: String)
 
     /** Null means no import evidence. An empty result or competing targets rule out guessing. */
@@ -35,10 +40,17 @@ internal data class EditionAliases(private val targets: Map<String, Set<Target>>
 
         fun from(entries: List<PagehoundEntry>): EditionAliases {
             val index = mutableMapOf<String, MutableSet<Target>>()
+            // Either edition can arrive first, so one link is enough to join two groups.
+            val texts = mutableMapOf<String, MutableSet<String>>()
             for (entry in entries) {
                 if (!entry.active || entry.bookId < PAGEHOUND_IDS) continue
                 val data = entry.confirmed
                 if (data.str("id") != entry.item || data.str("kind") != "epub") continue
+                for (copy in data.strings("copies")) {
+                    val all = texts[entry.item] ?: mutableSetOf(entry.item)
+                    all.addAll(texts[copy] ?: setOf(copy))
+                    for (item in all) texts[item] = all
+                }
                 val generation = data.str("generation")
                 if (!hash.matches(generation)) continue
                 for (alias in data.objects("aliases")) {
@@ -50,7 +62,7 @@ internal data class EditionAliases(private val targets: Map<String, Set<Target>>
                     if (id.substringBefore(':') == generation) targets.add(Target(entry.bookId, entry.item, generation))
                 }
             }
-            return EditionAliases(index)
+            return EditionAliases(index, texts.values.mapTo(mutableSetOf()) { it.toSet() })
         }
     }
 }

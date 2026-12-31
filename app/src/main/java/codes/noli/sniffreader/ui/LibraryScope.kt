@@ -136,8 +136,7 @@ internal fun Library.scoped(ui: ShelfUi, branch: String? = null): Library {
                 parents[book.bookId] = preferred
         }
         if (parents.isEmpty()) return this
-        val links = copies.parent.mapValues { parents[it.value] ?: it.value } + parents
-        return copy(copies = copies.copy(parent = links))
+        return copy(copies = copies.joined(parents))
     }
     val changed = mutableSetOf<Long>()
     val membership = mutableMapOf<Long, Set<Long>>()
@@ -171,5 +170,6 @@ internal fun Library.scoped(ui: ShelfUi, branch: String? = null): Library {
             byId[b.bookId]?.takeIf { shelf.id >= 0 || membership[b.bookId]?.contains(shelf.id) == true }
         }.sortedWith(Shelves.inShelf))
     }
-    return copy(books = selected, collections = shelves, copies = copies.without(changed))
+    return copy(books = selected, collections = shelves, copies = copies.without(changed,
+        selected.filter { it.hasText }.mapTo(mutableSetOf()) { it.bookId }))
 }

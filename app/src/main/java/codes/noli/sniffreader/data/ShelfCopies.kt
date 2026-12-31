@@ -34,9 +34,25 @@ data class ShelfCopies(
     /** The title and series on the detail page, with this edition's own reading and listening state. */
     fun display(book: LibraryBook): LibraryBook = volumes[book.bookId] ?: book
 
-    /** An excluded companion cannot supply a series, title or a parent for a local copy. */
-    internal fun without(ids: Set<Long>) = if (ids.isEmpty()) this else ShelfCopies(
-        parent.filter { it.key !in ids && it.value !in ids }, volumes.filterKeys { it !in ids })
+    /**
+     * An excluded companion cannot supply a series, title or a parent for a local copy.
+     * Hosted ebooks with the same text stay one book while [texts] still has both.
+     */
+    internal fun without(ids: Set<Long>, texts: Set<Long> = emptySet()) = if (ids.isEmpty()) this else ShelfCopies(
+        parent.filter { (id, lead) -> id !in ids && lead !in ids ||
+            id >= PAGEHOUND_IDS && lead >= PAGEHOUND_IDS && id in texts && lead in texts },
+        volumes.filterKeys { it !in ids })
+
+    /** Follow another grouping without ever sending two books to each other. */
+    internal fun joined(links: Map<Long, Long>): ShelfCopies {
+        val all = parent.toMutableMap()
+        fun lead(id: Long): Long = all[id]?.let(::lead) ?: id
+        for ((id, other) in links) {
+            val (from, to) = lead(id) to lead(other)
+            if (from != to) all[from] = to
+        }
+        return copy(parent = all.keys.associateWith(::lead))
+    }
 
     fun titles(books: List<LibraryBook>): List<LibraryBook> {
         if (parent.isEmpty()) return if (volumes.isEmpty()) books else books.map(::display)
@@ -139,7 +155,18 @@ internal fun shelfCopies(
     val series = SeriesNames(books.mapNotNull { b -> b.seriesId?.let { it to (b.seriesName ?: return@mapNotNull null) } }.toMap())
     val parent = mutableMapOf<Long, Long>()
     val volumes = mutableMapOf<Long, LibraryBook>()
-    val texts = books.filter { it.hasText && it.bookId >= PAGEHOUND_IDS }.associateBy { it.bookId }
+    // The server compared these texts. One leads, preferably with narration, and is
+    // the only host that a local copy of the book can match.
+    val hostedTexts = books.filter { it.hasText && it.bookId >= PAGEHOUND_IDS }
+    val items = hostedTexts.associateBy { byId[it.bookId]?.book?.uuid }
+    val leads = mutableMapOf<Long, Long>()
+    for (group in aliases.sameText) {
+        val same = group.mapNotNull(items::get)
+        val lead = same.minWithOrNull(compareBy<LibraryBook> { it.audio == null }.then(Recency.opened).thenBy { it.bookId }) ?: continue
+        for (copy in same) if (copy !== lead) leads[copy.bookId] = lead.bookId
+    }
+    parent.putAll(leads)
+    val texts = hostedTexts.filter { it.bookId !in leads }.associateBy { it.bookId }
     val imported = mutableMapOf<Long, MutableList<LibraryBook>>()
     fun evidence(id: Long, copies: List<LibraryBook>) = imported[id]?.let { copies + it } ?: copies
     val local = books.filter { it.hasText && it.bookId in 1 until PAGEHOUND_IDS }.filter { book ->
@@ -148,11 +175,12 @@ internal fun shelfCopies(
         // An explicit import beats title matching. If stale or ambiguous leave the copy on its own.
         val link = links.singleOrNull() ?: return@filter false
         val target = byId[link.id] ?: return@filter false
-        if (link.id in texts && target.book.uuid == link.item && target.book.lastModified == link.generation &&
-            row.mayGroupWith(target)) {
-            parent[book.bookId] = link.id
+        val lead = leads[link.id] ?: link.id
+        if (lead in texts && target.book.uuid == link.item && target.book.lastModified == link.generation &&
+            row.mayGroupWith(byId[lead] ?: target)) {
+            parent[book.bookId] = lead
             // A renamed copy is still evidence about which volume this host can represent.
-            imported.getOrPut(link.id) { mutableListOf() }.add(book)
+            imported.getOrPut(lead) { mutableListOf() }.add(book)
         }
         false
     }.groupBy { it.work() }
