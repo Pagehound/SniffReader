@@ -126,6 +126,30 @@ class NativeCatalogTest {
         assertEquals(original, h.dao.book(key, 5))
     }
 
+    @Test fun copiesOfAnEbookAreReadFromTheStoredCatalog() = runBlocking {
+        fun edition(item: String, bookId: Long, copies: String?) = text.copy(item = item, bookId = bookId,
+            data = text.confirmed.patch {
+                put("id", item)
+                put("pair", "")
+                if (copies != null) put("copies", Json.parseToJsonElement(copies))
+            }.toString())
+        val links = native.observeCopyAliases(session.binding)
+        val id = text.bookId + 20
+        suspend fun titles(vararg rows: PagehoundEntry): Int {
+            install(*rows)
+            val library = h.dao.library(key)
+            val books = libraryBooks(library, h.dao.series(key))
+            return shelfCopies(books, library, EditionAliases.from(links.first())).titles(books).size
+        }
+        // A catalog saved before the server sent copies, then a delta for just one side.
+        assertEquals(2, titles(edition("one", id, null), edition("two", id + 1, null)))
+        assertTrue(links.first().isEmpty())
+        assertEquals(2, titles(edition("one", id, "[]"), edition("two", id + 1, "[]")))
+        assertTrue(links.first().isEmpty())
+        assertEquals(1, titles(edition("one", id, null), edition("two", id + 1, """["one"]""")))
+        assertEquals(1, titles(edition("one", id, """["two","elsewhere"]"""), edition("two", id + 1, """["one"]""")))
+    }
+
     @Test fun restoredLibraryKeepsBothDownloadDecisionsAndStableEditionIds() = runBlocking {
         val libraries = listOf(jsonObject("""{"id":"spoken","name":"Audio"}"""), jsonObject("""{"id":"text","name":"Books"}"""))
         val snapshot = PagehoundCatalog("one", libraries, listOf(text.json, audio.json), listOf(shelf))
